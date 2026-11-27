@@ -1,6 +1,17 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import AssistantLeaveRequestsScreen from '@/app/assistant/leave-requests';
@@ -8,6 +19,14 @@ import AssistantHeader from '@/components/common/AssistantHeader';
 import SegmentedTabs from '@/components/common/SegmentedTabs';
 import PersonIcon from '@/components/common/person-icon';
 import { FONT } from '@/constants/fonts';
+import { auth } from '@/lib/firebase';
+
+import {
+  correctSessionAttendance,
+  type CorrectableAttendanceStatus,
+  type SessionAttendanceRecap,
+} from '@/features/assistant/services/attendance-service';
+
 import {
   attendanceStatus,
   NO_EXCUSED,
@@ -15,6 +34,7 @@ import {
   useSessionAttendance,
   type AttendanceStatus,
 } from '@/features/assistant/hooks/use-session-attendance';
+
 import { useAssistantSessions } from '@/features/assistant/state/assistant-sessions-context';
 import { formatMeetingTitle } from '@/features/praktikan/utils/format';
 
@@ -25,7 +45,11 @@ const STATUS_LABEL: Record<AttendanceStatus, string> = {
 };
 
 /** Urutan daftar: yang hadir dulu, lalu izin, lalu tidak hadir. */
-const STATUS_ORDER: Record<AttendanceStatus, number> = { hadir: 0, izin: 1, tidak_hadir: 2 };
+const STATUS_ORDER: Record<AttendanceStatus, number> = {
+  hadir: 0,
+  izin: 1,
+  tidak_hadir: 2,
+};
 
 type Section = 'rekap' | 'izin';
 
@@ -53,15 +77,26 @@ export default function AssistantCheckAttendanceScreen() {
       {/* NAMA PRAKTIKUM & PERTEMUAN */}
       <View style={styles.top}>
         <View style={styles.heading}>
-          <Text style={styles.title} accessibilityRole="header" numberOfLines={2}>
+          <Text
+            style={styles.title}
+            accessibilityRole="header"
+            numberOfLines={2}
+          >
             {session ? session.practicumName : 'Cek Presensi'}
           </Text>
+
           {session ? (
-            <Text style={styles.subtitle}>{formatMeetingTitle(session.moduleTitle)}</Text>
+            <Text style={styles.subtitle}>
+              {formatMeetingTitle(session.moduleTitle)}
+            </Text>
           ) : null}
         </View>
 
-        <SegmentedTabs options={SECTIONS} value={section} onChange={setSection} />
+        <SegmentedTabs
+          options={SECTIONS}
+          value={section}
+          onChange={setSection}
+        />
       </View>
 
       <View style={styles.body}>
@@ -83,41 +118,163 @@ function AttendanceRecapList({ sessionId }: { sessionId: string }) {
   const { sessions } = useAssistantSessions();
   const session = sessions.find((item) => item.id === sessionId);
 
-  const { records, loading, error } = useSessionAttendance(sessionId, session?.classId);
+  const { records, loading, error } = useSessionAttendance(
+    sessionId,
+    session?.classId,
+  );
+
   const excusedBySession = useExcusedBySession(true);
   const excused = excusedBySession.get(sessionId) ?? NO_EXCUSED;
 
+  // State modal koreksi presensi.
+  const [correctionTarget, setCorrectionTarget] = useState<{
+    record: SessionAttendanceRecap;
+    targetStatus: CorrectableAttendanceStatus;
+  } | null>(null);
+
+  const [correctionReason, setCorrectionReason] = useState('');
+  const [savingCorrection, setSavingCorrection] = useState(false);
+
+  // Menggabungkan data peserta dengan status presensinya.
   const rows = records
-    .map((record) => ({ record, status: attendanceStatus(record, excused) }))
+    .map((record) => ({
+      record,
+      status: attendanceStatus(record, excused),
+    }))
     .sort(
       (a, b) =>
         STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
         a.record.nama.localeCompare(b.record.nama),
     );
 
+  // ========================================
+  // MEMBUKA MODAL KOREKSI
+  // ========================================
+
+  function openCorrectionModal(
+    record: SessionAttendanceRecap,
+    currentStatus: AttendanceStatus,
+  ) {
+    // Status izin harus melalui proses keputusan izin.
+    if (currentStatus === 'izin') {
+      return;
+    }
+
+    // Menentukan status tujuan berdasarkan status saat ini.
+    const targetStatus: CorrectableAttendanceStatus =
+      currentStatus === 'hadir'
+        ? 'tidak_hadir'
+        : 'hadir';
+
+    setCorrectionReason('');
+
+    setCorrectionTarget({
+      record,
+      targetStatus,
+    });
+  }
+
+  // ========================================
+  // MENYIMPAN KOREKSI PRESENSI
+  // ========================================
+
+  async function submitCorrection() {
+    if (!correctionTarget) return;
+
+    const currentUid = auth.currentUser?.uid;
+
+    if (!currentUid) {
+      Alert.alert(
+        'Sesi login berakhir',
+        'Silakan login kembali sebelum mengoreksi presensi.',
+      );
+      return;
+    }
+
+    const reason = correctionReason.trim();
+
+    if (reason.length < 5 || reason.length > 300) {
+      Alert.alert(
+        'Alasan belum valid',
+        'Alasan koreksi harus berisi 5–300 karakter.',
+      );
+      return;
+    }
+
+    setSavingCorrection(true);
+
+    try {
+      await correctSessionAttendance({
+        sessionId,
+        uid: correctionTarget.record.uid,
+        nama: correctionTarget.record.nama,
+        targetStatus: correctionTarget.targetStatus,
+        correctedBy: currentUid,
+        reason,
+      });
+
+      const updatedName = correctionTarget.record.nama;
+      const updatedStatus = correctionTarget.targetStatus;
+
+      setCorrectionTarget(null);
+      setCorrectionReason('');
+
+      Alert.alert(
+        'Presensi berhasil diperbarui',
+        `Status ${updatedName} berhasil diubah menjadi ${
+          updatedStatus === 'hadir' ? 'Hadir' : 'Tidak Hadir'
+        }.`,
+      );
+    } catch (correctionError) {
+      const message =
+        correctionError instanceof Error
+          ? correctionError.message
+          : 'Terjadi kesalahan saat mengoreksi presensi.';
+
+      Alert.alert('Koreksi gagal', message);
+    } finally {
+      setSavingCorrection(false);
+    }
+  }
+
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+    <>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}
+      >
         {!session ? (
           <View style={styles.stateCard}>
-            <Text style={styles.stateTitle}>Sesi tidak ditemukan</Text>
-            <Text style={styles.stateText}>Data sesi yang kamu cari tidak tersedia.</Text>
+            <Text style={styles.stateTitle}>
+              Sesi tidak ditemukan
+            </Text>
+
+            <Text style={styles.stateText}>
+              Data sesi yang kamu cari tidak tersedia.
+            </Text>
           </View>
         ) : loading ? (
           <View style={styles.loadingRow}>
             <ActivityIndicator size="small" color="#111014" />
-            <Text style={styles.stateText}>Memuat rekap kehadiran...</Text>
+
+            <Text style={styles.stateText}>
+              Memuat rekap kehadiran...
+            </Text>
           </View>
         ) : error ? (
           <View style={styles.stateCard}>
-            <Text style={[styles.stateText, styles.dangerText]}>{error}</Text>
+            <Text style={[styles.stateText, styles.dangerText]}>
+              {error}
+            </Text>
           </View>
         ) : (
           <>
-
             {/* DAFTAR PESERTA */}
             {rows.length === 0 ? (
               <View style={styles.stateCard}>
-                <Text style={styles.stateText}>Belum ada peserta yang terdaftar di kelas ini.</Text>
+                <Text style={styles.stateText}>
+                  Belum ada peserta yang terdaftar di kelas ini.
+                </Text>
               </View>
             ) : (
               <View style={styles.list}>
@@ -131,40 +288,191 @@ function AttendanceRecapList({ sessionId }: { sessionId: string }) {
                       <Text style={styles.name} numberOfLines={1}>
                         {record.nama}
                       </Text>
+
                       <Text style={styles.meta}>
-                        {status === 'hadir' && record.waktu
-                          ? `NIM ${record.nim || '-'}  |  ${record.waktu}`
-                          : `NIM ${record.nim || '-'}`}
-                      </Text>
+                      {status === 'hadir'
+                        ? `NIM ${record.nim || '-'}${
+                            record.waktu ? ` | ${record.waktu}` : ''
+                          }${record.isLate ? ' | Terlambat' : ''}`
+                        : `NIM ${record.nim || '-'}`}
+                    </Text>
                     </View>
 
-                    <View style={[styles.badge, badgeStyle[status]]}>
-                      <Text style={[styles.badgeText, badgeTextStyle[status]]}>
-                        {STATUS_LABEL[status]}
-                      </Text>
-                    </View>
+                    {/* BADGE STATUS BISA DITEKAN UNTUK KOREKSI */}
+                    {status !== 'izin' ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Ubah status kehadiran ${record.nama}`}
+                        disabled={savingCorrection}
+                        onPress={() =>
+                          openCorrectionModal(record, status)
+                        }
+                        style={({ pressed }) => [
+                          styles.badge,
+                          badgeStyle[status],
+                          pressed && styles.badgePressed,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.badgeText,
+                            badgeTextStyle[status],
+                          ]}
+                        >
+                          {STATUS_LABEL[status]}
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <View
+                        style={[
+                          styles.badge,
+                          badgeStyle[status],
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.badgeText,
+                            badgeTextStyle[status],
+                          ]}
+                        >
+                          {STATUS_LABEL[status]}
+                        </Text>
+                      </View>
+                    )}
                   </View>
                 ))}
               </View>
             )}
           </>
         )}
-    </ScrollView>
+      </ScrollView>
+
+      {/* ================================== */}
+      {/* MODAL KOREKSI PRESENSI */}
+      {/* ================================== */}
+
+      <Modal
+        visible={correctionTarget !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!savingCorrection) {
+            setCorrectionTarget(null);
+            setCorrectionReason('');
+          }
+        }}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>
+              Koreksi Presensi
+            </Text>
+
+            <Text style={styles.modalDescription}>
+              {correctionTarget
+                ? `Ubah status ${correctionTarget.record.nama} menjadi ${
+                    correctionTarget.targetStatus === 'hadir'
+                      ? 'Hadir'
+                      : 'Tidak Hadir'
+                  }?`
+                : ''}
+            </Text>
+
+            <Text style={styles.inputLabel}>
+              Alasan koreksi
+            </Text>
+
+            <TextInput
+              value={correctionReason}
+              onChangeText={setCorrectionReason}
+              editable={!savingCorrection}
+              placeholder="Masukkan alasan koreksi presensi..."
+              placeholderTextColor="#8E8E93"
+              multiline
+              maxLength={300}
+              textAlignVertical="top"
+              style={styles.reasonInput}
+            />
+
+            <Text style={styles.characterCount}>
+              {correctionReason.trim().length}/300 karakter
+            </Text>
+
+            <View style={styles.modalActions}>
+              <Pressable
+                disabled={savingCorrection}
+                onPress={() => {
+                  setCorrectionTarget(null);
+                  setCorrectionReason('');
+                }}
+                style={[
+                  styles.modalButton,
+                  styles.cancelButton,
+                ]}
+              >
+                <Text style={styles.cancelButtonText}>
+                  Batal
+                </Text>
+              </Pressable>
+
+              <Pressable
+                disabled={
+                  savingCorrection ||
+                  correctionReason.trim().length < 5
+                }
+                onPress={submitCorrection}
+                style={[
+                  styles.modalButton,
+                  styles.confirmButton,
+                  (
+                    savingCorrection ||
+                    correctionReason.trim().length < 5
+                  ) && styles.disabledButton,
+                ]}
+              >
+                <Text style={styles.confirmButtonText}>
+                  {savingCorrection ? 'Menyimpan...' : 'Simpan'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </>
   );
 }
 
+// ==========================================
+// BADGE STYLE
+// ==========================================
 
 const badgeStyle = StyleSheet.create({
-  hadir: { backgroundColor: '#F47321' },
-  izin: { backgroundColor: '#111014' },
-  tidak_hadir: { backgroundColor: '#E00000' },
+  hadir: {
+    backgroundColor: '#F47321',
+  },
+  izin: {
+    backgroundColor: '#111014',
+  },
+  tidak_hadir: {
+    backgroundColor: '#E00000',
+  },
 });
 
 const badgeTextStyle = StyleSheet.create({
-  hadir: { color: '#FFFFFF' },
-  izin: { color: '#FFFFFF' },
-  tidak_hadir: { color: '#FFFFFF' },
+  hadir: {
+    color: '#FFFFFF',
+  },
+  izin: {
+    color: '#FFFFFF',
+  },
+  tidak_hadir: {
+    color: '#FFFFFF',
+  },
 });
+
+// ==========================================
+// STYLE HALAMAN
+// ==========================================
 
 const styles = StyleSheet.create({
   safeArea: {
@@ -239,6 +547,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
+  badgePressed: {
+    opacity: 0.7,
+    transform: [{ scale: 0.96 }],
+  },
   badgeText: {
     fontFamily: FONT.bold,
     fontSize: 11,
@@ -269,5 +581,87 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     gap: 8,
+  },
+
+  // MODAL KOREKSI
+  modalBackdrop: {
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    flex: 1,
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    gap: 10,
+    maxWidth: 440,
+    padding: 20,
+    width: '100%',
+  },
+  modalTitle: {
+    color: '#111014',
+    fontFamily: FONT.extrabold,
+    fontSize: 19,
+  },
+  modalDescription: {
+    color: '#5F5F66',
+    fontFamily: FONT.regular,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  inputLabel: {
+    color: '#111014',
+    fontFamily: FONT.semibold,
+    fontSize: 12,
+    marginTop: 6,
+  },
+  reasonInput: {
+    borderColor: '#D4D4D8',
+    borderRadius: 12,
+    borderWidth: 1,
+    color: '#111014',
+    fontFamily: FONT.regular,
+    fontSize: 13,
+    minHeight: 92,
+    padding: 12,
+  },
+  characterCount: {
+    alignSelf: 'flex-end',
+    color: '#71717A',
+    fontFamily: FONT.regular,
+    fontSize: 10,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    justifyContent: 'flex-end',
+    marginTop: 8,
+  },
+  modalButton: {
+    alignItems: 'center',
+    borderRadius: 12,
+    justifyContent: 'center',
+    minHeight: 42,
+    paddingHorizontal: 14,
+  },
+  cancelButton: {
+    backgroundColor: '#F4F4F5',
+  },
+  cancelButtonText: {
+    color: '#333238',
+    fontFamily: FONT.semibold,
+    fontSize: 12,
+  },
+  confirmButton: {
+    backgroundColor: '#111014',
+  },
+  confirmButtonText: {
+    color: '#FFFFFF',
+    fontFamily: FONT.semibold,
+    fontSize: 12,
+  },
+  disabledButton: {
+    opacity: 0.45,
   },
 });

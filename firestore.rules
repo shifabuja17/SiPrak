@@ -23,48 +23,68 @@ service cloud.firestore {
     }
 
     function validStatusSesi() {
-      return request.resource.data.status in ['dijadwalkan', 'dibuka', 'ditutup'];
+      return request.resource.data.status in [
+        'dijadwalkan',
+        'dibuka',
+        'ditutup'
+      ];
     }
 
     function sessionDoc(sessionId) {
-      return get(/databases/$(database)/documents/sessions/$(sessionId)).data;
+      return get(
+        /databases/$(database)/documents/sessions/$(sessionId)
+      ).data;
     }
 
     function labDoc(labId) {
-      return get(/databases/$(database)/documents/laboratories/$(labId)).data;
+      return get(
+        /databases/$(database)/documents/laboratories/$(labId)
+      ).data;
     }
 
-    // Pemeriksaan radius di server (Sprint 3 NFR-01). Rules tidak punya trigonometri,
-    // jadi dipakai kotak pembatas di sekitar titik lab: 1 derajat dianggap 110.000 m
-    // (sedikit di bawah nilai sebenarnya ~110.500 m di lintang Semarang), sehingga kotak
-    // ini selalu memuat lingkaran radius. Pemeriksaan jarak yang presisi (haversine)
-    // dilakukan aplikasi dan hasilnya dicek lagi lewat field 'jarak'.
+    // Pemeriksaan radius di server (Sprint 3 NFR-01).
     function withinLabBox(lat, lng, lab, radius) {
       return math.abs(lat - lab.latitude) * 110000 <= radius
         && math.abs(lng - lab.longitude) * 110000 <= radius;
     }
 
     // ---------- users/{uid} ----------
-    // Registrasi mandiri hanya boleh jadi 'praktikan'.
-    // Akun asisten: ubah field role secara manual di Firebase Console.
+    // Registrasi mandiri hanya boleh menjadi praktikan.
     match /users/{uid} {
       allow read: if isOwner(uid) || isAsisten();
 
       allow create: if isOwner(uid)
-        && request.resource.data.keys().hasOnly(['nama', 'email', 'nim', 'role', 'createdAt'])
-        && request.resource.data.keys().hasAll(['nama', 'email', 'role', 'createdAt'])
+        && request.resource.data.keys().hasOnly([
+          'nama',
+          'email',
+          'nim',
+          'role',
+          'createdAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'nama',
+          'email',
+          'role',
+          'createdAt'
+        ])
         && request.resource.data.role == 'praktikan'
         && request.resource.data.email == request.auth.token.email.lower()
         && request.resource.data.nama is string
         && request.resource.data.nama.size() > 0
         && request.resource.data.nama.size() <= 100
-        && (request.resource.data.nim == null
-            || (request.resource.data.nim is string && request.resource.data.nim.size() <= 30))
+        && (
+          request.resource.data.nim == null
+          || (
+            request.resource.data.nim is string
+            && request.resource.data.nim.size() <= 30
+          )
+        )
         && request.resource.data.createdAt == request.time;
 
-      // Pemilik hanya boleh mengubah nama/nim. role & email tidak bisa diubah.
+      // Pemilik hanya boleh mengubah nama dan NIM.
       allow update: if isOwner(uid)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nama', 'nim'])
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['nama', 'nim'])
         && request.resource.data.nama is string
         && request.resource.data.nama.size() > 0
         && request.resource.data.nama.size() <= 100;
@@ -72,8 +92,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ---------- classes, members, schedules, sessions ----------
-    // Semua pengguna login boleh membaca; hanya asisten yang boleh menulis (CRUD).
+    // ---------- classes, members ----------
     match /classes/{classId} {
       allow read: if signedIn();
       allow write: if isAsisten();
@@ -84,120 +103,326 @@ service cloud.firestore {
       }
     }
 
-    // ---------- Titik lokasi praktikum (Sprint 3) ----------
-    // Dikelola Asisten (modul P2), dibaca modul presensi & Maps.
+    // ---------- laboratories ----------
     match /laboratories/{labId} {
       allow read: if signedIn();
       allow write: if isAsisten();
     }
 
+    // ---------- schedules ----------
     match /schedules/{scheduleId} {
       allow read: if signedIn();
       allow write: if isAsisten();
     }
 
+    // ---------- sessions ----------
     match /sessions/{sessionId} {
       allow read: if signedIn();
-      allow create: if isAsisten() && validStatusSesi();
-      allow update: if isAsisten() && validStatusSesi();
+      allow create: if isAsisten()
+        && validStatusSesi();
+      allow update: if isAsisten()
+        && validStatusSesi();
       allow delete: if isAsisten();
 
-      // ---------- Presensi ----------
-      // ID dokumen = uid praktikan -> 1 presensi per sesi per praktikan.
-      // 'create' pada dokumen yang sudah ada dianggap 'update' dan ditolak,
-      // jadi presensi ganda tidak mungkin terjadi.
+      // PRESENSI PRAKTIKAN
       match /attendance/{uid} {
         allow read: if isAsisten() || isOwner(uid);
 
-        // Presensi berbasis lokasi: sesi dibuka, labId sesuai sesi, dan koordinat
-        // praktikan berada di sekitar titik lab dalam radius (FR-04, FR-05, FR-08).
-        allow create: if isOwner(uid)
+        // CREATE PRESENSI     
+        allow create: if (
+          // Presensi normal oleh Praktikan.
+          isOwner(uid)
           && sessionDoc(sessionId).status == 'dibuka'
-          // OPSIONAL (aktifkan jika peserta kelas sudah diisi di classes/{id}/members):
-          // && exists(/databases/$(database)/documents/classes/$(sessionDoc(sessionId).classId)/members/$(uid))
-          && request.resource.data.keys().hasOnly(
-               ['uid', 'nama', 'waktu', 'labId', 'latitude', 'longitude', 'jarak'])
-          && request.resource.data.keys().hasAll(
-               ['uid', 'nama', 'waktu', 'labId', 'latitude', 'longitude', 'jarak'])
+          && request.resource.data.keys().hasOnly([
+            'uid',
+            'nama',
+            'waktu',
+            'labId',
+            'latitude',
+            'longitude',
+            'jarak',
+            'isLate',
+            'gracePeriodMenit'
+          ])
+          && request.resource.data.keys().hasAll([
+            'uid',
+            'nama',
+            'waktu',
+            'labId',
+            'latitude',
+            'longitude',
+            'jarak',
+            'isLate',
+            'gracePeriodMenit'
+          ])
+
           && request.resource.data.uid == uid
           && request.resource.data.nama is string
           && request.resource.data.waktu == request.time
           && request.resource.data.labId is string
-          && request.resource.data.labId == sessionDoc(sessionId).get('labId', '')
-          && exists(/databases/$(database)/documents/laboratories/$(request.resource.data.labId))
+
+          && request.resource.data.labId
+            == sessionDoc(sessionId).get('labId', '')
+
+          && exists(
+            /databases/$(database)/documents/laboratories/$(request.resource.data.labId)
+          )
+
           && request.resource.data.latitude is number
           && request.resource.data.longitude is number
           && request.resource.data.jarak is number
           && request.resource.data.jarak >= 0
-          && request.resource.data.jarak <= labDoc(request.resource.data.labId).get('radius', 50)
-          && withinLabBox(
-               request.resource.data.latitude,
-               request.resource.data.longitude,
-               labDoc(request.resource.data.labId),
-               labDoc(request.resource.data.labId).get('radius', 50));
 
-        allow update: if false;
-        allow delete: if isAsisten(); // koreksi oleh asisten
+          && request.resource.data.jarak
+            <= labDoc(request.resource.data.labId).get('radius', 50)
+
+          && withinLabBox(
+            request.resource.data.latitude,
+            request.resource.data.longitude,
+            labDoc(request.resource.data.labId),
+            labDoc(request.resource.data.labId).get('radius', 50)
+          )
+
+          // Validasi tambahan FR-17.
+          && request.resource.data.isLate is bool
+          && request.resource.data.gracePeriodMenit is int
+          && request.resource.data.gracePeriodMenit >= 0
+          && request.resource.data.gracePeriodMenit
+            == labDoc(request.resource.data.labId)
+              .get('gracePeriodMenit', -1)
+
+        ) || (
+
+          // Pembuatan dokumen oleh Asisten
+          // ketika mengoreksi peserta menjadi Hadir.
+          isAsisten()
+          && request.resource.data.keys().hasOnly([
+            'uid',
+            'nama',
+            'status',
+            'correctedAt',
+            'correctedBy',
+            'correctionReason'
+          ])
+
+          && request.resource.data.keys().hasAll([
+            'uid',
+            'nama',
+            'status',
+            'correctedAt',
+            'correctedBy',
+            'correctionReason'
+          ])
+
+          && request.resource.data.uid == uid
+          && request.resource.data.nama is string
+          && request.resource.data.status == 'hadir'
+          && request.resource.data.correctedAt == request.time
+          && request.resource.data.correctedBy == request.auth.uid
+          && request.resource.data.correctionReason is string
+          && request.resource.data.correctionReason.size() >= 5
+          && request.resource.data.correctionReason.size() <= 300
+        );
+
+        // ----------------------------------------
+        // UPDATE PRESENSI - KOREKSI STATUS OLEH ASISTEN
+        // ----------------------------------------
+        allow update: if isAsisten()
+          // Hanya field koreksi yang boleh berubah.
+          // Field lokasi dan data presensi lama tetap dipertahankan.
+          && request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly([
+              'status',
+              'correctedAt',
+              'correctedBy',
+              'correctionReason'
+            ])
+          && request.resource.data.status
+            in ['hadir', 'tidak_hadir']
+          && request.resource.data.correctedAt == request.time
+          && request.resource.data.correctedBy == request.auth.uid
+          && request.resource.data.correctionReason is string
+          && request.resource.data.correctionReason.size() >= 5
+          && request.resource.data.correctionReason.size() <= 300;
+
+        // ----------------------------------------
+        // Riwayat perubahan presensi
+        // ----------------------------------------
+        match /auditLogs/{auditId} {
+          // Asisten dan pemilik presensi dapat membaca riwayat.
+          allow read: if isAsisten() || isOwner(uid);
+
+          // Membuat riwayat koreksi.
+          allow create: if isAsisten()
+            && request.resource.data.keys().hasOnly([
+              'previousStatus',
+              'newStatus',
+              'reason',
+              'changedBy',
+              'changedAt'
+            ])
+            && request.resource.data.keys().hasAll([
+              'previousStatus',
+              'newStatus',
+              'reason',
+              'changedBy',
+              'changedAt'
+            ])
+            && request.resource.data.previousStatus
+              in ['hadir', 'tidak_hadir']
+            && request.resource.data.newStatus
+              in ['hadir', 'tidak_hadir']
+            && request.resource.data.previousStatus
+              != request.resource.data.newStatus
+            && request.resource.data.reason is string
+            && request.resource.data.reason.size() >= 5
+            && request.resource.data.reason.size() <= 300
+            && request.resource.data.changedBy == request.auth.uid
+            && request.resource.data.changedAt == request.time
+            // Jika dokumen presensi sudah ada,
+            // periksa status sebelumnya.
+            && (
+              (
+                exists(
+                  /databases/$(database)/documents/sessions/$(sessionId)/attendance/$(uid)
+                )
+                && get(
+                  /databases/$(database)/documents/sessions/$(sessionId)/attendance/$(uid)
+                ).data.get('status', 'hadir')
+                  == request.resource.data.previousStatus
+              )
+              ||
+              // Jika dokumen belum ada,
+              // status sebelumnya dianggap Tidak Hadir.
+              (
+                !exists(
+                  /databases/$(database)/documents/sessions/$(sessionId)/attendance/$(uid)
+                )
+                && request.resource.data.previousStatus
+                  == 'tidak_hadir'
+              )
+            )
+            // Memastikan status baru sesuai dengan audit.
+            && getAfter(
+              /databases/$(database)/documents/sessions/$(sessionId)/attendance/$(uid)
+            ).data.status == request.resource.data.newStatus
+            && getAfter(
+              /databases/$(database)/documents/sessions/$(sessionId)/attendance/$(uid)
+            ).data.correctedBy == request.auth.uid;
+
+          // Riwayat tidak boleh diedit atau dihapus.
+          allow update, delete: if false;
+        }
+
+        // Delete lama tetap dipertahankan.
+        allow delete: if isAsisten();
       }
     }
 
-    // ---------- Token push notification (Sprint 3 — P3) ----------
-    // Satu dokumen per pengguna: pushTokens/{uid} = { uid, role, tokens[], platform, updatedAt }.
-    // Pemilik mendaftarkan/menghapus token perangkatnya. Asisten membaca token penerima
-    // saat mengirim notifikasi dan hanya boleh MENGURANGI token (membuang token tidak valid).
+    // ---------- pushTokens (Sprint 3 - P3) ----------
     match /pushTokens/{uid} {
       allow read: if isOwner(uid) || isAsisten();
-
       allow create: if isOwner(uid)
-        && request.resource.data.keys().hasOnly(['uid', 'role', 'tokens', 'platform', 'updatedAt'])
-        && request.resource.data.keys().hasAll(['uid', 'role', 'tokens'])
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'role',
+          'tokens',
+          'platform',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'role',
+          'tokens'
+        ])
         && request.resource.data.uid == uid
-        && request.resource.data.role == get(userDoc(uid)).data.role
+        && request.resource.data.role
+          == get(userDoc(uid)).data.role
         && request.resource.data.tokens is list
         && request.resource.data.tokens.size() <= 20;
 
-      allow update: if (isOwner(uid)
-          && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['role', 'tokens', 'platform', 'updatedAt'])
-          && request.resource.data.role == get(userDoc(uid)).data.role
-          && request.resource.data.tokens is list
-          && request.resource.data.tokens.size() <= 20)
-        || (isAsisten()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tokens'])
-          && request.resource.data.tokens.size() <= resource.data.tokens.size());
-
+      allow update: if (
+        isOwner(uid)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'role',
+            'tokens',
+            'platform',
+            'updatedAt'
+          ])
+        && request.resource.data.role
+          == get(userDoc(uid)).data.role
+        && request.resource.data.tokens is list
+        && request.resource.data.tokens.size() <= 20
+      ) || (
+        isAsisten()
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly(['tokens'])
+        && request.resource.data.tokens.size()
+          <= resource.data.tokens.size()
+      );
       allow delete: if false;
     }
 
     // ---------- Pengajuan izin ----------
-    // ID dokumen WAJIB '{sessionId}_{uid}' -> satu pengajuan per sesi per praktikan.
-    // kategoriAI hanya informasi pendukung; status awal selalu 'menunggu'.
+    // ID dokumen: {sessionId}_{uid}
+    // Kategori AI hanya informasi pendukung.
     match /leaveRequests/{requestId} {
       allow read: if isAsisten()
-        || (signedIn() && resource.data.uid == request.auth.uid);
+        || (
+          signedIn()
+          && resource.data.uid == request.auth.uid
+        );
 
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
-        && requestId == request.resource.data.sessionId + '_' + request.auth.uid
-        && request.resource.data.keys().hasOnly(
-             ['uid', 'nama', 'sessionId', 'alasan', 'kategoriAI', 'status', 'createdAt'])
-        && request.resource.data.keys().hasAll(
-             ['uid', 'sessionId', 'alasan', 'status', 'createdAt'])
+        && requestId
+          == request.resource.data.sessionId + '_' + request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'nama',
+          'sessionId',
+          'alasan',
+          'kategoriAI',
+          'status',
+          'createdAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'sessionId',
+          'alasan',
+          'status',
+          'createdAt'
+        ])
         && request.resource.data.sessionId is string
         && request.resource.data.alasan is string
         && request.resource.data.alasan.size() >= 5
         && request.resource.data.alasan.size() <= 500
-        && (request.resource.data.kategoriAI == null
-            || (request.resource.data.kategoriAI is string
-                && request.resource.data.kategoriAI.size() <= 50))
+        && (
+          request.resource.data.kategoriAI == null
+          || (
+            request.resource.data.kategoriAI is string
+            && request.resource.data.kategoriAI.size() <= 50
+          )
+        )
         && request.resource.data.status == 'menunggu'
         && request.resource.data.createdAt == request.time;
 
-      // Hanya asisten yang memutuskan; hanya field keputusan yang boleh berubah.
+      // Hanya Asisten yang boleh memutuskan pengajuan izin.
       allow update: if isAsisten()
-        && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'reviewedBy', 'reviewedAt', 'catatanAsisten'])
-        && request.resource.data.status in ['diterima', 'ditolak']
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'status',
+            'reviewedBy',
+            'reviewedAt',
+            'catatanAsisten'
+          ])
+        && request.resource.data.status
+          in ['diterima', 'ditolak']
         && request.resource.data.reviewedBy == request.auth.uid;
 
       allow delete: if false;

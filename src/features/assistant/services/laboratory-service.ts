@@ -36,7 +36,6 @@ export interface LaboratoryPreset {
   name: string;
   latitude: number;
   longitude: number;
-  radius: number;
 }
 
 /**
@@ -96,6 +95,13 @@ export interface LaboratoryLocation {
   latitude: number;
   longitude: number;
   radius: number;
+
+  // Sprint 4: konfigurasi keterlambatan.
+  gracePeriodMenit: number | null;
+
+  // Sprint 4: nominal denda tetap dalam Rupiah.
+  nominalDenda: number | null;
+
   updatedAt: Date | null;
 }
 
@@ -120,9 +126,13 @@ export function isLaboratoryId(value: unknown): value is LaboratoryId {
 
 export function getLaboratoryPreset(labId: LaboratoryId): LaboratoryPreset {
   const preset = LABORATORY_PRESET_BY_ID.get(labId);
+
   if (!preset) {
-    throw new Error(`Preset laboratorium "${String(labId)}" tidak ditemukan.`);
+    throw new Error(
+      `Preset laboratorium "${String(labId)}" tidak ditemukan.`,
+    );
   }
+
   return preset;
 }
 
@@ -132,6 +142,7 @@ function assertValidLaboratoryId(labId: unknown): LaboratoryId {
       `ID laboratorium tidak valid: "${String(labId ?? '')}".`,
     );
   }
+
   return labId;
 }
 
@@ -143,7 +154,9 @@ export function validateLaboratoryInput(
   input: UpdateLaboratoryInput,
 ): UpdateLaboratoryInput {
   if (typeof input !== 'object' || input === null) {
-    throw new Error('Data koordinat dan radius laboratorium wajib diisi.');
+    throw new Error(
+      'Data koordinat dan radius laboratorium wajib diisi.',
+    );
   }
 
   const { latitude, longitude, radius } = input;
@@ -154,7 +167,9 @@ export function validateLaboratoryInput(
     latitude < -90 ||
     latitude > 90
   ) {
-    throw new Error('Latitude harus berupa angka antara -90 sampai 90.');
+    throw new Error(
+      'Latitude harus berupa angka antara -90 sampai 90.',
+    );
   }
 
   if (
@@ -163,7 +178,9 @@ export function validateLaboratoryInput(
     longitude < -180 ||
     longitude > 180
   ) {
-    throw new Error('Longitude harus berupa angka antara -180 sampai 180.');
+    throw new Error(
+      'Longitude harus berupa angka antara -180 sampai 180.',
+    );
   }
 
   if (
@@ -171,7 +188,9 @@ export function validateLaboratoryInput(
     !Number.isFinite(radius) ||
     radius <= 0
   ) {
-    throw new Error('Radius harus berupa angka lebih dari 0 meter.');
+    throw new Error(
+      'Radius harus berupa angka lebih dari 0 meter.',
+    );
   }
 
   return {
@@ -180,6 +199,54 @@ export function validateLaboratoryInput(
     radius,
   };
 }
+
+// ==========================================
+// VALIDASI GRACE PERIOD - FR-17
+// ==========================================
+
+function readGracePeriodMinutes(value: unknown): number | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < 0
+  ) {
+    throw new Error(
+      'Grace period laboratorium harus berupa bilangan bulat minimal 0 menit.',
+    );
+  }
+
+  return value;
+}
+
+// ==========================================
+// VALIDASI NOMINAL DENDA - FR-18
+// ==========================================
+
+function readNominalDenda(value: unknown): number | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0
+  ) {
+    throw new Error(
+      'Nominal denda laboratorium harus berupa bilangan bulat Rupiah yang tidak negatif.',
+    );
+  }
+
+  return value;
+}
+
+// ==========================================
+// HELPER TIMESTAMP
+// ==========================================
 
 function toDateOrNull(value: unknown): Date | null {
   if (value == null) return null;
@@ -194,11 +261,16 @@ function toDateOrNull(value: unknown): Date | null {
     typeof (value as { toDate?: unknown }).toDate === 'function'
   ) {
     const parsed = (value as { toDate: () => Date }).toDate();
+
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   }
 
   return null;
 }
+
+// ==========================================
+// MAPPING DOKUMEN LABORATORIUM
+// ==========================================
 
 function mapLaboratoryDoc(
   docId: string,
@@ -212,13 +284,17 @@ function mapLaboratoryDoc(
     );
   }
 
-  if (typeof data.name !== 'string' || data.name.trim().length === 0) {
+  if (
+    typeof data.name !== 'string' ||
+    data.name.trim().length === 0
+  ) {
     throw new Error(
       `Dokumen laboratorium "${labId}" tidak memiliki field "name" yang valid.`,
     );
   }
 
   let validatedCoords: UpdateLaboratoryInput;
+
   try {
     validatedCoords = validateLaboratoryInput({
       latitude: data.latitude as number,
@@ -226,8 +302,14 @@ function mapLaboratoryDoc(
       radius: data.radius as number,
     });
   } catch (err) {
-    const detail = err instanceof Error ? err.message : 'Data numerik tidak valid.';
-    throw new Error(`Data lokasi laboratorium "${labId}" tidak valid: ${detail}`);
+    const detail =
+      err instanceof Error
+        ? err.message
+        : 'Data numerik tidak valid.';
+
+    throw new Error(
+      `Data lokasi laboratorium "${labId}" tidak valid: ${detail}`,
+    );
   }
 
   return {
@@ -236,9 +318,23 @@ function mapLaboratoryDoc(
     latitude: validatedCoords.latitude,
     longitude: validatedCoords.longitude,
     radius: validatedCoords.radius,
+
+    // Membaca konfigurasi Sprint 4 dari Firestore.
+    gracePeriodMenit: readGracePeriodMinutes(
+      data.gracePeriodMenit,
+    ),
+
+    nominalDenda: readNominalDenda(
+      data.nominalDenda,
+    ),
+
     updatedAt: toDateOrNull(data.updatedAt),
   };
 }
+
+// ==========================================
+// SORTING & MAPPING KOLEKSI
+// ==========================================
 
 function sortLaboratories(
   laboratories: LaboratoryLocation[],
@@ -259,11 +355,18 @@ function mapLaboratoriesSnapshot(
     if (!isLaboratoryId(docSnap.id)) {
       continue;
     }
-    laboratories.push(mapLaboratoryDoc(docSnap.id, docSnap.data()));
+
+    laboratories.push(
+      mapLaboratoryDoc(docSnap.id, docSnap.data()),
+    );
   }
 
   return sortLaboratories(laboratories);
 }
+
+// ==========================================
+// ERROR HANDLING
+// ==========================================
 
 function mapLaboratoryError(error: unknown): Error {
   const code = (error as { code?: string })?.code;
@@ -271,27 +374,43 @@ function mapLaboratoryError(error: unknown): Error {
   switch (code) {
     case 'not-found':
     case 'firestore/not-found':
-      return new Error('Dokumen laboratorium tidak ditemukan.');
+      return new Error(
+        'Dokumen laboratorium tidak ditemukan.',
+      );
+
     case 'unauthenticated':
     case 'firestore/unauthenticated':
-      return new Error('Sesi login berakhir. Silakan masuk kembali.');
+      return new Error(
+        'Sesi login berakhir. Silakan masuk kembali.',
+      );
+
     case 'deadline-exceeded':
     case 'firestore/deadline-exceeded':
-      return new Error('Koneksi ke server melebihi batas waktu.');
+      return new Error(
+        'Koneksi ke server melebihi batas waktu.',
+      );
+
     case 'invalid-argument':
     case 'firestore/invalid-argument':
-      return new Error('Format data laboratorium tidak sesuai.');
+      return new Error(
+        'Format data laboratorium tidak sesuai.',
+      );
   }
 
   if (code) {
     return new Error(authErrorMessage(error));
   }
 
-  if (error instanceof Error && error.message.trim().length > 0) {
+  if (
+    error instanceof Error &&
+    error.message.trim().length > 0
+  ) {
     return error;
   }
 
-  return new Error('Terjadi kesalahan saat memproses data laboratorium.');
+  return new Error(
+    'Terjadi kesalahan saat memproses data laboratorium.',
+  );
 }
 
 // ==========================================
@@ -303,7 +422,10 @@ function mapLaboratoryError(error: unknown): Error {
  * Menggunakan transaksi agar aman terhadap pemanggilan bersamaan dan tidak pernah
  * menimpa dokumen yang sudah dibuat atau diubah oleh Asisten.
  *
- * @returns Daftar `LaboratoryId` yang baru dibuat pada pemanggilan ini.
+ * Field gracePeriodMenit dan nominalDenda tidak diberi nilai default
+ * karena konfigurasi tersebut menjadi tanggung jawab Programmer 1.
+ *
+ * @returns Daftar LaboratoryId yang baru dibuat pada pemanggilan ini.
  */
 export async function ensureDefaultLaboratories(): Promise<LaboratoryId[]> {
   if (inFlightSeedPromise) {
@@ -368,6 +490,7 @@ export function subscribeLaboratories(
 
   const unsubscribe = onSnapshot(
     collection(db, LABORATORIES_COLLECTION),
+
     (snapshot) => {
       if (!active) return;
 
@@ -377,6 +500,7 @@ export function subscribeLaboratories(
         onError(mapLaboratoryError(error));
       }
     },
+
     (error) => {
       if (!active) return;
       onError(mapLaboratoryError(error));
@@ -390,8 +514,8 @@ export function subscribeLaboratories(
 }
 
 /**
- * Mendengarkan perubahan 1 dokumen laboratorium berdasarkan `labId` secara real-time.
- * Mengirim `null` jika dokumen belum ada di Firestore.
+ * Mendengarkan perubahan 1 dokumen laboratorium berdasarkan labId secara real-time.
+ * Mengirim null jika dokumen belum ada di Firestore.
  */
 export function subscribeLaboratoryById(
   labId: string,
@@ -403,6 +527,7 @@ export function subscribeLaboratoryById(
 
   const unsubscribe = onSnapshot(
     doc(db, LABORATORIES_COLLECTION, validLabId),
+
     (snapshot) => {
       if (!active) return;
 
@@ -412,11 +537,14 @@ export function subscribeLaboratoryById(
       }
 
       try {
-        onData(mapLaboratoryDoc(snapshot.id, snapshot.data()));
+        onData(
+          mapLaboratoryDoc(snapshot.id, snapshot.data()),
+        );
       } catch (error) {
         onError(mapLaboratoryError(error));
       }
     },
+
     (error) => {
       if (!active) return;
       onError(mapLaboratoryError(error));
@@ -430,11 +558,14 @@ export function subscribeLaboratoryById(
 }
 
 /**
- * Membaca seluruh dokumen laboratorium satu kali (berguna untuk pemeriksaan non-listener).
+ * Membaca seluruh dokumen laboratorium satu kali.
  */
 export async function getLaboratories(): Promise<LaboratoryLocation[]> {
   try {
-    const snapshot = await getDocs(collection(db, LABORATORIES_COLLECTION));
+    const snapshot = await getDocs(
+      collection(db, LABORATORIES_COLLECTION),
+    );
+
     return mapLaboratoriesSnapshot(snapshot);
   } catch (error) {
     throw mapLaboratoryError(error);
@@ -442,7 +573,7 @@ export async function getLaboratories(): Promise<LaboratoryLocation[]> {
 }
 
 /**
- * Membaca 1 dokumen laboratorium satu kali berdasarkan `labId`.
+ * Membaca 1 dokumen laboratorium satu kali berdasarkan labId.
  */
 export async function getLaboratoryById(
   labId: string,
@@ -450,11 +581,18 @@ export async function getLaboratoryById(
   const validLabId = assertValidLaboratoryId(labId);
 
   try {
-    const snapshot = await getDoc(doc(db, LABORATORIES_COLLECTION, validLabId));
+    const snapshot = await getDoc(
+      doc(db, LABORATORIES_COLLECTION, validLabId),
+    );
+
     if (!snapshot.exists()) {
       return null;
     }
-    return mapLaboratoryDoc(snapshot.id, snapshot.data());
+
+    return mapLaboratoryDoc(
+      snapshot.id,
+      snapshot.data(),
+    );
   } catch (error) {
     throw mapLaboratoryError(error);
   }
@@ -465,8 +603,11 @@ export async function getLaboratoryById(
 // ==========================================
 
 /**
- * Memperbarui koordinat (`latitude`, `longitude`) dan `radius` (meter)
+ * Memperbarui koordinat (latitude, longitude) dan radius (meter)
  * untuk salah satu dari 4 laboratorium tetap.
+ *
+ * Konfigurasi grace period dan nominal denda tidak disentuh
+ * oleh fungsi ini agar tidak menimpa data milik Programmer 1.
  */
 export async function updateLaboratory(
   labId: LaboratoryId | string,
@@ -475,7 +616,12 @@ export async function updateLaboratory(
   const validLabId = assertValidLaboratoryId(labId);
   const validInput = validateLaboratoryInput(input);
   const preset = getLaboratoryPreset(validLabId);
-  const labRef = doc(db, LABORATORIES_COLLECTION, validLabId);
+
+  const labRef = doc(
+    db,
+    LABORATORIES_COLLECTION,
+    validLabId,
+  );
 
   try {
     await runTransaction(db, async (transaction) => {
@@ -490,6 +636,7 @@ export async function updateLaboratory(
           radius: validInput.radius,
           updatedAt: serverTimestamp(),
         });
+
         return;
       }
 

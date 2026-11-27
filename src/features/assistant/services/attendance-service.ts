@@ -1,16 +1,23 @@
 import {
   collection,
+  doc,
   onSnapshot,
+  runTransaction,
+  serverTimestamp,
 } from 'firebase/firestore';
 
 import { db } from '@/lib/firebase';
+
+export type CorrectableAttendanceStatus = 'hadir' | 'tidak_hadir';
 
 export interface SessionAttendanceRecap {
   uid: string;
   nama: string;
   nim: string | null;
   hadir: boolean;
+  statusPresensi: CorrectableAttendanceStatus | null;
   waktu: string | null;
+  isLate: boolean;
 }
 
 interface ClassMemberData {
@@ -23,6 +30,8 @@ interface AttendanceData {
   uid: string;
   nama: string;
   waktu: unknown;
+  status: unknown;
+  isLate: unknown;
 }
 
 interface TimestampLike {
@@ -38,13 +47,10 @@ function isTimestamp(value: unknown): value is TimestampLike {
   );
 }
 
-// Mengubah timestamp Firestore menjadi jam WIB.
 function formatAttendanceTime(value: unknown): string | null {
   if (!value) return null;
 
-  if (typeof value === 'string') {
-    return value;
-  }
+  if (typeof value === 'string') return value;
 
   let date: Date | null = null;
 
@@ -54,9 +60,7 @@ function formatAttendanceTime(value: unknown): string | null {
     date = value;
   }
 
-  if (!date || Number.isNaN(date.getTime())) {
-    return null;
-  }
+  if (!date || Number.isNaN(date.getTime())) return null;
 
   return (
     date.toLocaleTimeString('id-ID', {
@@ -69,7 +73,7 @@ function formatAttendanceTime(value: unknown): string | null {
   );
 }
 
-// Menggabungkan daftar peserta kelas dengan data presensi sesi.
+// Menggabungkan peserta kelas dengan data presensi.
 export function subscribeSessionAttendance(
   sessionId: string,
   classId: string,
@@ -80,34 +84,40 @@ export function subscribeSessionAttendance(
   let attendances: AttendanceData[] | null = null;
 
   function emitRecap() {
-    if (members === null || attendances === null) {
-      return;
-    }
+    if (members === null || attendances === null) return;
 
     const attendanceMap = new Map(
       attendances.map((item) => [item.uid, item]),
     );
 
-    const recap: SessionAttendanceRecap[] = members.map(
-      (member) => {
-        const attendance = attendanceMap.get(member.uid);
+    const recap: SessionAttendanceRecap[] = members.map((member) => {
+      const attendance = attendanceMap.get(member.uid);
 
-        return {
-          uid: member.uid,
-          nama: member.nama,
-          nim: member.nim,
-          hadir: !!attendance,
-          waktu: attendance
-            ? formatAttendanceTime(attendance.waktu)
-            : null,
-        };
-      },
-    );
+      const statusPresensi: CorrectableAttendanceStatus | null =
+        attendance
+          ? attendance.status === 'tidak_hadir'
+            ? 'tidak_hadir'
+            : 'hadir'
+          : null;
+
+      return {
+        uid: member.uid,
+        nama: member.nama,
+        nim: member.nim,
+        hadir: statusPresensi === 'hadir',
+        statusPresensi,
+        waktu: attendance
+          ? formatAttendanceTime(attendance.waktu)
+          : null,
+
+        // FR-17: membaca penanda keterlambatan.
+        isLate: attendance?.isLate === true,
+      };
+    });
 
     onData(recap);
   }
 
-  // Mendengarkan perubahan daftar peserta kelas.
   const unsubscribeMembers = onSnapshot(
     collection(db, 'classes', classId, 'members'),
     (snapshot) => {
@@ -126,7 +136,6 @@ export function subscribeSessionAttendance(
     onError,
   );
 
-  // Mendengarkan perubahan presensi sesi.
   const unsubscribeAttendances = onSnapshot(
     collection(db, 'sessions', sessionId, 'attendance'),
     (snapshot) => {
@@ -137,6 +146,10 @@ export function subscribeSessionAttendance(
           uid: String(data.uid ?? item.id),
           nama: String(data.nama ?? 'Tanpa Nama'),
           waktu: data.waktu,
+          status: data.status,
+
+          // Mengambil isLate dari Firestore.
+          isLate: data.isLate,
         };
       });
 
@@ -145,9 +158,121 @@ export function subscribeSessionAttendance(
     onError,
   );
 
-  // Menghentikan kedua listener ketika tidak digunakan.
   return () => {
     unsubscribeMembers();
     unsubscribeAttendances();
   };
+}
+
+// Mengoreksi presensi dan membuat audit trail.
+export async function correctSessionAttendance({
+  sessionId,
+  uid,
+  nama,
+  targetStatus,
+  correctedBy,
+  reason,
+}: {
+  sessionId: string;
+  uid: string;
+  nama: string;
+  targetStatus: CorrectableAttendanceStatus;
+  correctedBy: string;
+  reason: string;
+}): Promise<void> {
+  const normalizedSessionId = sessionId.trim();
+  const normalizedUid = uid.trim();
+  const normalizedNama = nama.trim();
+  const normalizedCorrectedBy = correctedBy.trim();
+  const normalizedReason = reason.trim();
+
+  if (
+    !normalizedSessionId ||
+    !normalizedUid ||
+    !normalizedNama ||
+    !normalizedCorrectedBy
+  ) {
+    throw new Error('Data presensi tidak lengkap.');
+  }
+
+  if (normalizedReason.length < 5 || normalizedReason.length > 300) {
+    throw new Error('Alasan koreksi harus berisi 5–300 karakter.');
+  }
+
+  const attendanceRef = doc(
+    db,
+    'sessions',
+    normalizedSessionId,
+    'attendance',
+    normalizedUid,
+  );
+
+  const auditRef = doc(
+    collection(
+      db,
+      'sessions',
+      normalizedSessionId,
+      'attendance',
+      normalizedUid,
+      'auditLogs',
+    ),
+  );
+
+  await runTransaction(db, async (transaction) => {
+    const attendanceSnapshot = await transaction.get(attendanceRef);
+
+    let previousStatus: CorrectableAttendanceStatus;
+
+    if (attendanceSnapshot.exists()) {
+      // Dokumen presensi sudah ada.
+      const currentData = attendanceSnapshot.data();
+
+      previousStatus =
+        currentData.status === 'tidak_hadir'
+          ? 'tidak_hadir'
+          : 'hadir';
+
+      if (previousStatus === targetStatus) {
+        throw new Error('Status presensi sudah sesuai.');
+      }
+
+      // Hanya mengubah field koreksi.
+      // Field lokasi dan data presensi lama tetap dipertahankan.
+      transaction.update(attendanceRef, {
+        status: targetStatus,
+        correctedAt: serverTimestamp(),
+        correctedBy: normalizedCorrectedBy,
+        correctionReason: normalizedReason,
+      });
+    } else {
+      // Dokumen belum ada berarti sebelumnya Tidak Hadir.
+      previousStatus = 'tidak_hadir';
+
+      if (targetStatus !== 'hadir') {
+        throw new Error(
+          'Peserta tanpa dokumen presensi hanya dapat dikoreksi menjadi Hadir.',
+        );
+      }
+
+      // Membuat dokumen pada path attendance/{uid} yang sama.
+      // Tidak membuat koordinat, jarak, atau waktu presensi palsu.
+      transaction.set(attendanceRef, {
+        uid: normalizedUid,
+        nama: normalizedNama,
+        status: 'hadir',
+        correctedAt: serverTimestamp(),
+        correctedBy: normalizedCorrectedBy,
+        correctionReason: normalizedReason,
+      });
+    }
+
+    // Audit trail dibuat dalam transaksi yang sama.
+    transaction.set(auditRef, {
+      previousStatus,
+      newStatus: targetStatus,
+      reason: normalizedReason,
+      changedBy: normalizedCorrectedBy,
+      changedAt: serverTimestamp(),
+    });
+  });
 }

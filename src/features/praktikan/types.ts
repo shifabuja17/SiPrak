@@ -79,6 +79,8 @@ export interface SessionAttendanceDoc {
   longitude?: number;
   /** Jarak ke titik lokasi saat presensi, dalam meter. */
   jarak?: number;
+  isLate?: boolean;
+  gracePeriodMenit?: number;
 }
 
 /**
