@@ -520,6 +520,35 @@ export default function LaboratoryManagementScreen() {
                     <Text style={styles.deleteBtnText}>Hapus</Text>
                   </Pressable>
                 </View>
+
+                {/* Keanggotaan (FR-05, FR-06), dari branch member insert P1 */}
+                <View style={styles.cardActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      router.push(`/aslab/praktikan-insert?labId=${encodeURIComponent(lab.id)}` as Href)
+                    }
+                    style={({ pressed }) => [styles.memberBtn, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.memberBtnText}>Tambah Praktikan</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      router.push(`/aslab/asprak-insert?labId=${encodeURIComponent(lab.id)}` as Href)
+                    }
+                    style={({ pressed }) => [styles.memberBtn, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.memberBtnText}>Tambah Asprak</Text>
+                  </Pressable>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.push(`/aslab/lab-detail/${encodeURIComponent(lab.id)}` as Href)}
+                  style={({ pressed }) => [styles.detailBtn, pressed && styles.pressed]}
+                >
+                  <Text style={styles.detailBtnText}>Lihat Detail Anggota</Text>
+                </Pressable>
               </SoftCard>
             ))}
           </View>
@@ -861,6 +890,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     marginTop: 2,
+  },
+  memberBtn: {
+    alignItems: 'center',
+    backgroundColor: '#F47321',
+    borderRadius: 999,
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: 40,
+    paddingVertical: 9,
+  },
+  memberBtnText: {
+    fontFamily: FONT.bold,
+    color: UI.onColor,
+    fontSize: 13,
+  },
+  detailBtn: {
+    alignItems: 'center',
+    borderColor: UI.ink,
+    borderRadius: 999,
+    borderWidth: 1.2,
+    justifyContent: 'center',
+    minHeight: 40,
+    paddingVertical: 9,
+  },
+  detailBtnText: {
+    fontFamily: FONT.bold,
+    color: UI.ink,
+    fontSize: 13,
   },
   editBtn: {
     alignItems: 'center',

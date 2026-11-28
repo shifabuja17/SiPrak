@@ -11,6 +11,9 @@ export default function AslabNavigator() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="bulk-laboratories" />
+        <Stack.Screen name="lab-detail/[labId]" />
+        <Stack.Screen name="praktikan-insert" />
+        <Stack.Screen name="asprak-insert" />
       </Stack>
     </AslabRoleGuard>
   );
