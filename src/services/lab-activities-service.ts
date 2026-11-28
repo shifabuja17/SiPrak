@@ -303,16 +303,23 @@ export function computeMinutesUntilNextSlot(
 function matchesLocationText(
   locationText: string | undefined,
   labId: string,
+  labName?: string,
 ): boolean {
   const normalized = locationText?.trim().toLowerCase() ?? '';
   if (!normalized) return false;
 
-  const preset = isLaboratoryId(labId) ? getLaboratoryPreset(labId) : null;
-  const presetNameLower = preset?.name.toLowerCase();
+  const resolvedName = isLaboratoryId(labId)
+    ? getLaboratoryPreset(labId).name
+    : (labName?.trim() ?? '');
+  const resolvedNameLower = resolvedName.toLowerCase();
 
-  return (
-    normalized === labId.toLowerCase() ||
-    (presetNameLower ? normalized === presetNameLower || normalized.includes(presetNameLower) : false)
+  if (normalized === labId.toLowerCase()) {
+    return true;
+  }
+
+  return Boolean(
+    resolvedNameLower &&
+      (normalized === resolvedNameLower || normalized.includes(resolvedNameLower)),
   );
 }
 
@@ -320,15 +327,16 @@ function doesSessionBelongToLab(
   session: RawLabSessionRecord,
   schedule: RawLabScheduleRecord | undefined,
   labId: string,
+  labName?: string,
 ): boolean {
   if (session.labId) {
     return session.labId === labId;
   }
 
   return (
-    matchesLocationText(session.labName, labId) ||
-    matchesLocationText(session.classRoom, labId) ||
-    matchesLocationText(schedule?.classRoom, labId)
+    matchesLocationText(session.labName, labId, labName) ||
+    matchesLocationText(session.classRoom, labId, labName) ||
+    matchesLocationText(schedule?.classRoom, labId, labName)
   );
 }
 
@@ -476,9 +484,11 @@ export function computeLabRealtimeActivities(
   data: LabActivitiesSnapshotData,
   labId: string,
   referenceDate: Date = new Date(),
+  labName?: string,
 ): LabRealtimeActivitiesSummary {
-  const preset = isLaboratoryId(labId) ? getLaboratoryPreset(labId) : null;
-  const fallbackLabName = preset?.name ?? labId;
+  const resolvedLabName = isLaboratoryId(labId)
+    ? getLaboratoryPreset(labId).name
+    : labName?.trim() || labId;
 
   const ongoingEntries: {
     item: LabActivityItem;
@@ -507,7 +517,7 @@ export function computeLabRealtimeActivities(
       ? data.schedulesById.get(session.scheduleId)
       : undefined;
 
-    if (!doesSessionBelongToLab(session, schedule, labId)) {
+    if (!doesSessionBelongToLab(session, schedule, labId, resolvedLabName)) {
       continue;
     }
 
@@ -537,7 +547,7 @@ export function computeLabRealtimeActivities(
       id: `session:${session.id}`,
       source: 'session',
       labId,
-      labName: session.labName ?? fallbackLabName,
+      labName: session.labName ?? resolvedLabName,
       sessionId: session.id,
       scheduleId: session.scheduleId ?? null,
       classId: resolvedClassId,
@@ -572,7 +582,7 @@ export function computeLabRealtimeActivities(
     if (coveredScheduleIds.has(schedule.id)) {
       continue;
     }
-    if (!matchesLocationText(schedule.classRoom, labId)) {
+    if (!matchesLocationText(schedule.classRoom, labId, resolvedLabName)) {
       continue;
     }
 
@@ -601,7 +611,7 @@ export function computeLabRealtimeActivities(
         id: `schedule:${schedule.id}`,
         source: 'schedule',
         labId,
-        labName: fallbackLabName,
+        labName: resolvedLabName,
         sessionId: null,
         scheduleId: schedule.id,
         classId: resolvedClassId,

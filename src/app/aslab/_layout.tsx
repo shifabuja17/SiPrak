@@ -10,6 +10,7 @@ export default function AslabNavigator() {
     <AslabRoleGuard featureName="Portal Aslab">
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="bulk-laboratories" />
       </Stack>
     </AslabRoleGuard>
   );

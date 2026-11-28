@@ -539,7 +539,7 @@ function LabMap() {
     loading: activitiesLoading,
     error: activitiesError,
     retry: retryActivities,
-  } = useLabRealtimeActivities(selectedLab?.id ?? null);
+  } = useLabRealtimeActivities(selectedLab?.id ?? null, selectedLab?.name);
 
   const handleRetry = useCallback(() => {
     setError(null);

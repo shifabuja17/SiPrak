@@ -8,7 +8,7 @@ import {
   type LabActivityItem,
 } from '@/services/lab-activities-service';
 
-function hasValidLabId(labId: string | null | undefined): labId is string {
+function isValidLabId(labId: unknown): labId is string {
   return typeof labId === 'string' && labId.trim().length > 0;
 }
 
@@ -33,6 +33,7 @@ const CLOCK_REFRESH_INTERVAL_MS = 60_000;
  */
 export function useLabRealtimeActivities(
   labId: string | null | undefined,
+  labName?: string | null,
 ): UseLabRealtimeActivitiesResult {
   const { user, status: authStatus, loading: authLoading } = useAuth();
 
@@ -47,14 +48,14 @@ export function useLabRealtimeActivities(
 
   const retry = useCallback(() => {
     setError(null);
-    if (hasValidLabId(labId)) {
+    if (isValidLabId(labId)) {
       setLoading(true);
     }
     setRetryNonce((previous) => previous + 1);
   }, [labId]);
 
   useEffect(() => {
-    if (!hasValidLabId(labId)) {
+    if (!isValidLabId(labId)) {
       return;
     }
 
@@ -77,7 +78,7 @@ export function useLabRealtimeActivities(
       return;
     }
 
-    if (!hasValidLabId(labId)) {
+    if (!isValidLabId(labId)) {
       setSnapshotState(null);
       setLoading(false);
       setError('ID laboratorium tidak valid.');
@@ -126,11 +127,11 @@ export function useLabRealtimeActivities(
   }, [authLoading, authStatus, user, labId, retryNonce]);
 
   const isMatchingLabSnapshot = Boolean(
-    hasValidLabId(labId) && snapshotState?.labId === labId,
+    isValidLabId(labId) && snapshotState?.labId === labId,
   );
 
   const effectiveLoading = Boolean(
-    hasValidLabId(labId) &&
+    isValidLabId(labId) &&
       !error &&
       (loading || !isMatchingLabSnapshot),
   );
@@ -138,7 +139,7 @@ export function useLabRealtimeActivities(
   const activities = useMemo(() => {
     if (
       !snapshotState ||
-      !hasValidLabId(labId) ||
+      !isValidLabId(labId) ||
       snapshotState.labId !== labId
     ) {
       return {
@@ -153,8 +154,9 @@ export function useLabRealtimeActivities(
       snapshotState.data,
       labId,
       new Date(clockTick),
+      labName ?? undefined,
     );
-  }, [snapshotState, labId, clockTick]);
+  }, [snapshotState, labId, labName, clockTick]);
 
   return {
     ongoingActivity: activities.ongoingActivity,

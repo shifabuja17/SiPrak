@@ -1,3 +1,4 @@
+import { router, type Href } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -337,6 +338,18 @@ export default function LaboratoryManagementScreen() {
             ]}
           >
             <Text style={styles.secondaryActionText}>Atur Denda per Mata Kuliah</Text>
+          </Pressable>
+
+          {/* Bulk insert laboratorium (FR-03), dari branch bulk P1 */}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/aslab/bulk-laboratories' as Href)}
+            style={({ pressed }) => [
+              styles.secondaryActionBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.secondaryActionText}>Bulk Insert Laboratorium</Text>
           </Pressable>
         </View>
 
