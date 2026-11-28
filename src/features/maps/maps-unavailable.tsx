@@ -7,14 +7,14 @@ import { isAslabRole } from '@/types/user';
 
 /**
  * Pengganti tab Peta saat peta tidak bisa dimuat (web, atau build Android tanpa API key
- * Google Maps). Aslab tetap bisa membuka menu manajemen laboratorium dari sini.
+ * Google Maps). Aslab tetap bisa mengatur koordinat & radius lokasi lab dari sini.
  */
 export default function MapsUnavailable({ title, message }: { title: string; message: string }) {
   const { role } = useAuth();
 
   return (
     <Screen>
-      <ScreenTitle title="Peta Laboratorium" subtitle="4 titik lokasi praktikum" />
+      <ScreenTitle title="Peta Laboratorium" subtitle="Titik lokasi praktikum" />
       <PraktikanEmptyState title={title} message={message} />
       {isAslabRole(role) ? (
         <PillButton

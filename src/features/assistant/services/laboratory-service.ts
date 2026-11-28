@@ -1,11 +1,16 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
   onSnapshot,
+  query,
   runTransaction,
   serverTimestamp,
+  setDoc,
+  where,
+  writeBatch,
   type DocumentData,
   type QuerySnapshot,
   type Unsubscribe,
@@ -18,11 +23,17 @@ import {
   DEFAULT_GRACE_PERIOD_MINUTES,
   DEFAULT_LABORATORY_RADIUS_METERS,
   LABORATORIES_COLLECTION,
-  buildLaboratoryDualWritePayload,
+  LAB_MEMBERS_COLLECTION,
   validateLaboratoryCoordinates,
+  validateLaboratoryPayload,
+  validateLatePolicyInput,
   type Laboratory,
+  type LaboratoryFirestorePayload,
   type LaboratoryLocation,
-  type LaboratoryWriteInput,
+  type LaboratoryPayload,
+  type LatePolicyInput,
+  type LegacyLaboratoryUpdateInput,
+  type UpdateLatePolicyResult,
 } from '@/types/laboratory';
 
 export {
@@ -30,14 +41,21 @@ export {
   DEFAULT_GRACE_PERIOD_MINUTES,
   DEFAULT_LABORATORY_RADIUS_METERS,
   LABORATORIES_COLLECTION,
-  buildLaboratoryDualWritePayload,
+  LAB_MEMBERS_COLLECTION,
+  validateLaboratoryCoordinates,
+  validateLaboratoryPayload,
+  validateLatePolicyInput,
   type Laboratory,
+  type LaboratoryFirestorePayload,
   type LaboratoryLocation,
-  type LaboratoryWriteInput,
+  type LaboratoryPayload,
+  type LatePolicyInput,
+  type LegacyLaboratoryUpdateInput,
+  type UpdateLatePolicyResult,
 };
 
 // ==========================================
-// KONSTANTA & DEFINISI 4 LOKASI PRESET SPRINT 3
+// KONSTANTA & DEFINISI 4 LOKASI AWAL SPRINT 3
 // ==========================================
 
 export const LABORATORY_IDS = [
@@ -58,8 +76,9 @@ export interface LaboratoryPreset {
 }
 
 /**
- * 4 titik lokasi praktikum preset Sprint 3 beserta koordinat awal area kampus FSM UNDIP
- * dan radius default 50 meter.
+ * 4 titik lokasi praktikum awal Sprint 3 beserta koordinat kampus FSM UNDIP
+ * dan radius default 50 meter. Dipertahankan sebagai data awal agar fitur Sprint 3
+ * tetap berjalan normal tanpa tertimpa saat seeding.
  */
 export const DEFAULT_LABORATORIES: readonly LaboratoryPreset[] = [
   {
@@ -100,11 +119,9 @@ const LABORATORY_ORDER = new Map<string, number>(
   LABORATORY_IDS.map((id, index) => [id, index]),
 );
 
-export interface UpdateLaboratoryInput {
-  latitude: number;
-  longitude: number;
-  radius: number;
-}
+export type UpdateLaboratoryInput = LegacyLaboratoryUpdateInput;
+
+const FIRESTORE_BATCH_LIMIT = 450;
 
 let inFlightSeedPromise: Promise<LaboratoryId[]> | null = null;
 
@@ -137,8 +154,8 @@ function assertNonEmptyLabId(labId: unknown): string {
 }
 
 export function validateLaboratoryInput(
-  input: UpdateLaboratoryInput,
-): UpdateLaboratoryInput {
+  input: LegacyLaboratoryUpdateInput,
+): LegacyLaboratoryUpdateInput {
   if (typeof input !== 'object' || input === null) {
     throw new Error('Data koordinat dan radius laboratorium wajib diisi.');
   }
@@ -154,6 +171,21 @@ export function validateLaboratoryInput(
     longitude: coords.lng,
     radius: coords.radius,
   };
+}
+
+function isFullLaboratoryPayload(
+  payload: LaboratoryPayload | LegacyLaboratoryUpdateInput,
+): payload is LaboratoryPayload {
+  return (
+    typeof payload === 'object' &&
+    payload !== null &&
+    ('nama' in payload ||
+      'mataKuliahId' in payload ||
+      'lat' in payload ||
+      'lng' in payload ||
+      'gracePeriodMenit' in payload ||
+      'nominalDenda' in payload)
+  );
 }
 
 function toDateOrNull(value: unknown): Date | null {
@@ -219,7 +251,7 @@ function mapLaboratoryDoc(
   const rawLat = data.lat !== undefined ? data.lat : data.latitude;
   const rawLng = data.lng !== undefined ? data.lng : data.longitude;
 
-  let validatedCoords: UpdateLaboratoryInput;
+  let validatedCoords: LegacyLaboratoryUpdateInput;
   try {
     validatedCoords = validateLaboratoryInput({
       latitude: rawLat as number,
@@ -231,12 +263,12 @@ function mapLaboratoryDoc(
     throw new Error(`Data lokasi laboratorium "${labId}" tidak valid: ${detail}`);
   }
 
-  let mataKuliahId: string | null = null;
+  let mataKuliahId = '';
   if (data.mataKuliahId !== undefined && data.mataKuliahId !== null) {
     if (typeof data.mataKuliahId !== 'string') {
       throw new Error(`Field "mataKuliahId" pada laboratorium "${labId}" tidak valid.`);
     }
-    mataKuliahId = data.mataKuliahId.trim() || null;
+    mataKuliahId = data.mataKuliahId.trim();
   }
 
   let lokasi = '';
@@ -334,12 +366,13 @@ function mapLaboratoryError(error: unknown): Error {
 }
 
 // ==========================================
-// SEEDING OTOMATIS & IDEMPOTEN
+// SEEDING OTOMATIS & IDEMPOTEN 4 TITIK AWAL
 // ==========================================
 
 /**
- * Menginisialisasi tepat 4 dokumen laboratorium preset di Firestore jika belum ada.
- * Menggunakan dual-write Sprint 4 + Sprint 3 dan tidak pernah menimpa dokumen yang sudah ada.
+ * Menginisialisasi tepat 4 dokumen laboratorium awal Sprint 3 di Firestore jika belum ada.
+ * Menggunakan transaksi agar aman terhadap pemanggilan bersamaan dan menyinkronkan
+ * field Sprint 4 + alias Sprint 3 tanpa menimpa dokumen yang sudah ada.
  */
 export async function ensureDefaultLaboratories(): Promise<LaboratoryId[]> {
   if (inFlightSeedPromise) {
@@ -365,20 +398,25 @@ export async function ensureDefaultLaboratories(): Promise<LaboratoryId[]> {
             return;
           }
 
-          const payload = buildLaboratoryDualWritePayload({
-            nama: entry.preset.name,
-            mataKuliahId: null,
-            lokasi: '',
-            lat: entry.preset.latitude,
-            lng: entry.preset.longitude,
-            radius: entry.preset.radius,
-            gracePeriodMenit: DEFAULT_GRACE_PERIOD_MINUTES,
-            nominalDenda: DEFAULT_FINE_NOMINAL,
-          });
+          const coords = validateLaboratoryCoordinates(
+            entry.preset.latitude,
+            entry.preset.longitude,
+            entry.preset.radius,
+          );
 
           transaction.set(entry.ref, {
             id: entry.preset.id,
-            ...payload,
+            nama: entry.preset.name,
+            name: entry.preset.name,
+            mataKuliahId: '',
+            lokasi: '',
+            lat: coords.lat,
+            latitude: coords.lat,
+            lng: coords.lng,
+            longitude: coords.lng,
+            radius: coords.radius,
+            gracePeriodMenit: DEFAULT_GRACE_PERIOD_MINUTES,
+            nominalDenda: DEFAULT_FINE_NOMINAL,
             updatedAt: serverTimestamp(),
           });
 
@@ -406,7 +444,7 @@ export async function ensureDefaultLaboratories(): Promise<LaboratoryId[]> {
  */
 export function subscribeLaboratories(
   onData: (laboratories: Laboratory[]) => void,
-  onError: (error: Error) => void,
+  onError?: (error: Error) => void,
 ): Unsubscribe {
   let active = true;
 
@@ -418,12 +456,12 @@ export function subscribeLaboratories(
       try {
         onData(mapLaboratoriesSnapshot(snapshot));
       } catch (error) {
-        onError(mapLaboratoryError(error));
+        onError?.(mapLaboratoryError(error));
       }
     },
     (error) => {
       if (!active) return;
-      onError(mapLaboratoryError(error));
+      onError?.(mapLaboratoryError(error));
     },
   );
 
@@ -440,7 +478,7 @@ export function subscribeLaboratories(
 export function subscribeLaboratoryById(
   labId: string,
   onData: (laboratory: Laboratory | null) => void,
-  onError: (error: Error) => void,
+  onError?: (error: Error) => void,
 ): Unsubscribe {
   const validLabId = assertNonEmptyLabId(labId);
   let active = true;
@@ -458,12 +496,12 @@ export function subscribeLaboratoryById(
       try {
         onData(mapLaboratoryDoc(snapshot.id, snapshot.data()));
       } catch (error) {
-        onError(mapLaboratoryError(error));
+        onError?.(mapLaboratoryError(error));
       }
     },
     (error) => {
       if (!active) return;
-      onError(mapLaboratoryError(error));
+      onError?.(mapLaboratoryError(error));
     },
   );
 
@@ -504,9 +542,14 @@ export async function getLaboratoryById(
   }
 }
 
+// ==========================================
+// CREATE, UPDATE, DELETE & BATCH POLICY
+// ==========================================
+
 /**
  * Membaca beberapa dokumen laboratorium sekaligus berdasarkan daftar `labIds`.
  * Dokumen yang sudah tidak ada dilewati agar daftar tetap konsisten.
+ * (Dari branch peran Aslab; dipakai lab-members-service.)
  */
 export async function getLaboratoriesByIds(
   labIds: string[],
@@ -538,21 +581,62 @@ export async function getLaboratoriesByIds(
   }
 }
 
-// ==========================================
-// UPDATE KOORDINAT & RADIUS LABORATORIUM
-// ==========================================
+/**
+ * Membuat dokumen laboratorium baru dengan validasi ketat Sprint 4 dan dual-write alias Sprint 3.
+ */
+export async function createLaboratory(
+  payload: LaboratoryPayload,
+): Promise<string> {
+  const validatedPayload = validateLaboratoryPayload(payload);
+  const labRef = doc(collection(db, LABORATORIES_COLLECTION));
+
+  try {
+    await setDoc(labRef, {
+      id: labRef.id,
+      ...validatedPayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return labRef.id;
+  } catch (error) {
+    throw mapLaboratoryError(error);
+  }
+}
 
 /**
- * Memperbarui koordinat (`lat`/`latitude`, `lng`/`longitude`) dan `radius` (meter)
- * dengan menjaga sinkronisasi field Sprint 4 dan Sprint 3.
+ * Memperbarui dokumen laboratorium. Mendukung payload penuh Sprint 4
+ * (`nama`, `mataKuliahId`, `lokasi`, `lat`, `lng`, `radius`, `gracePeriodMenit`, `nominalDenda`)
+ * sekaligus kompatibel dengan payload koordinat Sprint 3 (`latitude`, `longitude`, `radius`).
  */
 export async function updateLaboratory(
   labId: LaboratoryId | string,
-  input: UpdateLaboratoryInput,
+  payload: LaboratoryPayload | LegacyLaboratoryUpdateInput,
 ): Promise<void> {
   const validLabId = assertNonEmptyLabId(labId);
-  const validInput = validateLaboratoryInput(input);
   const labRef = doc(db, LABORATORIES_COLLECTION, validLabId);
+
+  if (isFullLaboratoryPayload(payload)) {
+    const validatedPayload = validateLaboratoryPayload(payload);
+
+    try {
+      await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(labRef);
+        if (!snapshot.exists()) {
+          throw new Error('Dokumen laboratorium tidak ditemukan.');
+        }
+
+        transaction.update(labRef, {
+          ...validatedPayload,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      return;
+    } catch (error) {
+      throw mapLaboratoryError(error);
+    }
+  }
+
+  const validInput = validateLaboratoryInput(payload);
 
   try {
     await runTransaction(db, async (transaction) => {
@@ -564,20 +648,19 @@ export async function updateLaboratory(
         }
 
         const preset = getLaboratoryPreset(validLabId);
-        const payload = buildLaboratoryDualWritePayload({
+        transaction.set(labRef, {
+          id: preset.id,
           nama: preset.name,
-          mataKuliahId: null,
+          name: preset.name,
+          mataKuliahId: '',
           lokasi: '',
           lat: validInput.latitude,
+          latitude: validInput.latitude,
           lng: validInput.longitude,
+          longitude: validInput.longitude,
           radius: validInput.radius,
           gracePeriodMenit: DEFAULT_GRACE_PERIOD_MINUTES,
           nominalDenda: DEFAULT_FINE_NOMINAL,
-        });
-
-        transaction.set(labRef, {
-          id: preset.id,
-          ...payload,
           updatedAt: serverTimestamp(),
         });
         return;
@@ -585,13 +668,126 @@ export async function updateLaboratory(
 
       transaction.update(labRef, {
         lat: validInput.latitude,
-        lng: validInput.longitude,
         latitude: validInput.latitude,
+        lng: validInput.longitude,
         longitude: validInput.longitude,
         radius: validInput.radius,
         updatedAt: serverTimestamp(),
       });
     });
+  } catch (error) {
+    throw mapLaboratoryError(error);
+  }
+}
+
+/**
+ * Menghapus laboratorium secara aman setelah memastikan tidak ada sesi, jadwal,
+ * maupun anggota aktif (`labMembers`) yang masih merujuk ke `labId`.
+ */
+export async function deleteLaboratory(labId: string): Promise<void> {
+  const validLabId = assertNonEmptyLabId(labId);
+  const labRef = doc(db, LABORATORIES_COLLECTION, validLabId);
+
+  try {
+    const labSnapshot = await getDoc(labRef);
+    if (!labSnapshot.exists()) {
+      throw new Error('Dokumen laboratorium tidak ditemukan.');
+    }
+
+    const sessionsQuery = query(
+      collection(db, 'sessions'),
+      where('labId', '==', validLabId),
+    );
+    const schedulesQuery = query(
+      collection(db, 'schedules'),
+      where('labId', '==', validLabId),
+    );
+    const activeMembersQuery = query(
+      collection(db, LAB_MEMBERS_COLLECTION),
+      where('labId', '==', validLabId),
+      where('aktif', '==', true),
+    );
+
+    const [sessionsSnap, schedulesSnap, activeMembersSnap] = await Promise.all([
+      getDocs(sessionsQuery),
+      getDocs(schedulesQuery),
+      getDocs(activeMembersQuery),
+    ]);
+
+    if (!sessionsSnap.empty) {
+      throw new Error(
+        'Laboratorium tidak dapat dihapus karena masih digunakan oleh sesi praktikum.',
+      );
+    }
+
+    if (!schedulesSnap.empty) {
+      throw new Error(
+        'Laboratorium tidak dapat dihapus karena masih digunakan oleh jadwal praktikum.',
+      );
+    }
+
+    if (!activeMembersSnap.empty) {
+      throw new Error(
+        'Laboratorium tidak dapat dihapus karena masih memiliki anggota aktif.',
+      );
+    }
+
+    await deleteDoc(labRef);
+  } catch (error) {
+    throw mapLaboratoryError(error);
+  }
+}
+
+/**
+ * Menerapkan konfigurasi `gracePeriodMenit` dan `nominalDenda` sekaligus
+ * ke seluruh laboratorium pada satu mata kuliah menggunakan Firestore batch write.
+ */
+export async function updateLatePolicyByCourse(
+  mataKuliahId: string,
+  policy: LatePolicyInput,
+): Promise<UpdateLatePolicyResult> {
+  if (typeof mataKuliahId !== 'string' || mataKuliahId.trim().length === 0) {
+    throw new Error('ID mata kuliah wajib diisi.');
+  }
+  const validMataKuliahId = mataKuliahId.trim();
+  const validPolicy = validateLatePolicyInput(policy);
+
+  try {
+    const snapshot = await getDocs(
+      query(
+        collection(db, LABORATORIES_COLLECTION),
+        where('mataKuliahId', '==', validMataKuliahId),
+      ),
+    );
+
+    if (snapshot.empty) {
+      throw new Error(
+        'Tidak ditemukan laboratorium untuk mata kuliah tersebut.',
+      );
+    }
+
+    const docs = snapshot.docs;
+    for (let index = 0; index < docs.length; index += FIRESTORE_BATCH_LIMIT) {
+      const chunk = docs.slice(index, index + FIRESTORE_BATCH_LIMIT);
+      const batch = writeBatch(db);
+
+      for (const docSnap of chunk) {
+        batch.update(docSnap.ref, {
+          gracePeriodMenit: validPolicy.gracePeriodMenit,
+          nominalDenda: validPolicy.nominalDenda,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+    }
+
+    const labIds = docs.map((docSnap) => docSnap.id);
+    return {
+      mataKuliahId: validMataKuliahId,
+      updatedCount: labIds.length,
+      labIds,
+    };
   } catch (error) {
     throw mapLaboratoryError(error);
   }

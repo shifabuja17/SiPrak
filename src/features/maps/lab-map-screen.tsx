@@ -521,6 +521,16 @@ function LabMap() {
     [validLaboratories, selectedLabId],
   );
 
+  useEffect(() => {
+    if (
+      !loading &&
+      selectedLabId !== null &&
+      !validLaboratories.some((lab) => lab.id === selectedLabId)
+    ) {
+      setSelectedLabId(null);
+    }
+  }, [loading, selectedLabId, validLaboratories]);
+
   const {
     ongoingActivity,
     nextActivity,
@@ -805,7 +815,7 @@ function LabMap() {
         { bottom: aboveChipsBottom + (selectedLab ? detailHeight + 10 : 0) },
       ]}
     >
-      {/* Asisten mengatur koordinat & radius 4 titik lokasi (FR-10, FR-11) dari peta. */}
+      {/* Hanya Aslab yang dapat mengatur koordinat & radius lokasi lab dari peta. */}
       {isAslabRole(role) ? (
         <Pressable
           accessibilityRole="button"
@@ -993,7 +1003,7 @@ function LabMap() {
 
                 return (
                   <Circle
-                    key={`circle-${lab.id}`}
+                    key={`circle-${lab.id}-${lab.latitude}-${lab.longitude}-${lab.radius}`}
                     center={coordinate}
                     radius={lab.radius}
                     strokeWidth={isSelected ? 2 : 1.5}
