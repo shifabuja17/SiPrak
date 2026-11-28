@@ -387,6 +387,8 @@ service cloud.firestore {
           'sessionId',
           'alasan',
           'kategoriAI',
+          'sentimenAI',
+          'statusAnalisisAI',
           'status',
           'createdAt'
         ])
@@ -394,6 +396,8 @@ service cloud.firestore {
           'uid',
           'sessionId',
           'alasan',
+          'sentimenAI',
+          'statusAnalisisAI',
           'status',
           'createdAt'
         ])
@@ -406,6 +410,23 @@ service cloud.firestore {
           || (
             request.resource.data.kategoriAI is string
             && request.resource.data.kategoriAI.size() <= 50
+          )
+        )
+        && (
+          request.resource.data.sentimenAI == null
+          || request.resource.data.sentimenAI
+            in ['positif', 'netral', 'negatif']
+        )
+        && request.resource.data.statusAnalisisAI
+          in ['berhasil', 'tidak_tersedia']
+        && (
+          (
+            request.resource.data.statusAnalisisAI == 'berhasil'
+            && request.resource.data.sentimenAI != null
+          )
+          || (
+            request.resource.data.statusAnalisisAI == 'tidak_tersedia'
+            && request.resource.data.sentimenAI == null
           )
         )
         && request.resource.data.status == 'menunggu'

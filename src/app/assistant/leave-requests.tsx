@@ -693,6 +693,32 @@ export default function LeaveRequestsScreen({ sessionId }: { sessionId?: string 
                   </View>
                 </View>
 
+                {/* ANALISIS SENTIMEN AI */}
+                <View style={styles.fieldContainer}>
+                  <Text style={styles.fieldLabel}>
+                    Hasil Analisis Sentimen
+                  </Text>
+
+                  <View style={styles.categoryBadge}>
+                    <Text style={styles.categoryText}>
+                      {item.statusAnalisisAI === 'berhasil' && item.sentimenAI
+                        ? item.sentimenAI.charAt(0).toUpperCase() +
+                          item.sentimenAI.slice(1)
+                        : 'Tidak tersedia'}
+                    </Text>
+                  </View>
+
+                  <Text style={styles.fieldLabel}>
+                    Status Analisis: {
+                      item.statusAnalisisAI === 'berhasil'
+                        ? 'Berhasil'
+                        : item.statusAnalisisAI === 'tidak_tersedia'
+                          ? 'Tidak tersedia'
+                          : 'Belum tersedia'
+                    }
+                  </Text>
+                </View>
+
                 {/* TOMBOL KEPUTUSAN */}
                 {isPending && (
                   <View style={styles.actionContainer}>

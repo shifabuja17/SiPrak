@@ -14,6 +14,8 @@ import {
 
 import { db } from '@/lib/firebase';
 import type {
+  LeaveAiAnalysisStatus,
+  LeaveAiSentiment,
   LeaveRequestDoc,
   LeaveRequestStatus,
   SubmitLeaveRequestInput,
@@ -28,10 +30,31 @@ import {
   toDateOrNull,
 } from '@/features/praktikan/services/firestore-helpers';
 
-const VALID_LEAVE_STATUSES = new Set<LeaveRequestStatus>(['menunggu', 'diterima', 'ditolak']);
+const VALID_LEAVE_STATUSES = new Set<LeaveRequestStatus>([
+  'menunggu',
+  'diterima',
+  'ditolak',
+]);
 
-function parseLeaveRequestStatus(value: unknown, docId: string): LeaveRequestStatus {
-  if (typeof value === 'string' && VALID_LEAVE_STATUSES.has(value as LeaveRequestStatus)) {
+const VALID_AI_SENTIMENTS = new Set<LeaveAiSentiment>([
+  'positif',
+  'netral',
+  'negatif',
+]);
+
+const VALID_AI_ANALYSIS_STATUSES = new Set<LeaveAiAnalysisStatus>([
+  'berhasil',
+  'tidak_tersedia',
+]);
+
+function parseLeaveRequestStatus(
+  value: unknown,
+  docId: string,
+): LeaveRequestStatus {
+  if (
+    typeof value === 'string' &&
+    VALID_LEAVE_STATUSES.has(value as LeaveRequestStatus)
+  ) {
     return value as LeaveRequestStatus;
   }
 
@@ -40,20 +63,69 @@ function parseLeaveRequestStatus(value: unknown, docId: string): LeaveRequestSta
   );
 }
 
-function mapLeaveRequestDoc(id: string, data: Record<string, unknown>): LeaveRequestDoc {
+function parseLeaveAiSentiment(
+  value: unknown,
+  docId: string,
+): LeaveAiSentiment | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (
+    typeof value === 'string' &&
+    VALID_AI_SENTIMENTS.has(value as LeaveAiSentiment)
+  ) {
+    return value as LeaveAiSentiment;
+  }
+
+  throw new Error(
+    `Sentimen AI pengajuan izin (${docId}) tidak dikenali.`,
+  );
+}
+
+function parseLeaveAiAnalysisStatus(
+  value: unknown,
+  docId: string,
+): LeaveAiAnalysisStatus | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+
+  if (
+    typeof value === 'string' &&
+    VALID_AI_ANALYSIS_STATUSES.has(value as LeaveAiAnalysisStatus)
+  ) {
+    return value as LeaveAiAnalysisStatus;
+  }
+
+  throw new Error(
+    `Status analisis AI pengajuan izin (${docId}) tidak dikenali.`,
+  );
+}
+
+function mapLeaveRequestDoc(
+  id: string,
+  data: Record<string, unknown>,
+): LeaveRequestDoc {
   const uid = readString(data.uid);
   if (!uid) {
-    throw new Error(`Dokumen pengajuan izin (${id}) tidak memiliki field "uid" yang valid.`);
+    throw new Error(
+      `Dokumen pengajuan izin (${id}) tidak memiliki field "uid" yang valid.`,
+    );
   }
 
   const sessionId = readString(data.sessionId);
   if (!sessionId) {
-    throw new Error(`Dokumen pengajuan izin (${id}) tidak memiliki field "sessionId" yang valid.`);
+    throw new Error(
+      `Dokumen pengajuan izin (${id}) tidak memiliki field "sessionId" yang valid.`,
+    );
   }
 
   const alasan = readString(data.alasan);
   if (!alasan) {
-    throw new Error(`Dokumen pengajuan izin (${id}) tidak memiliki field "alasan" yang valid.`);
+    throw new Error(
+      `Dokumen pengajuan izin (${id}) tidak memiliki field "alasan" yang valid.`,
+    );
   }
 
   return {
@@ -63,6 +135,11 @@ function mapLeaveRequestDoc(id: string, data: Record<string, unknown>): LeaveReq
     sessionId,
     alasan,
     kategoriAI: readString(data.kategoriAI) ?? null,
+    sentimenAI: parseLeaveAiSentiment(data.sentimenAI, id),
+    statusAnalisisAI: parseLeaveAiAnalysisStatus(
+      data.statusAnalisisAI,
+      id,
+    ),
     status: parseLeaveRequestStatus(data.status, id),
     createdAt: toDateOrNull(data.createdAt),
     reviewedBy: readString(data.reviewedBy) ?? null,
@@ -76,24 +153,36 @@ function getCreatedAtSortTimestamp(createdAt: Date | null): number {
   return createdAt ? createdAt.getTime() : Number.MAX_SAFE_INTEGER;
 }
 
-function compareLeaveRequestsNewestFirst(a: LeaveRequestDoc, b: LeaveRequestDoc): number {
-  const timeDiff = getCreatedAtSortTimestamp(b.createdAt) - getCreatedAtSortTimestamp(a.createdAt);
+function compareLeaveRequestsNewestFirst(
+  a: LeaveRequestDoc,
+  b: LeaveRequestDoc,
+): number {
+  const timeDiff =
+    getCreatedAtSortTimestamp(b.createdAt) -
+    getCreatedAtSortTimestamp(a.createdAt);
+
   if (timeDiff !== 0) {
     return timeDiff;
   }
+
   return a.id.localeCompare(b.id);
 }
 
-function normalizeKategoriAI(kategoriAI: string | null | undefined): string | null {
+function normalizeKategoriAI(
+  kategoriAI: string | null | undefined,
+): string | null {
   if (kategoriAI === undefined || kategoriAI === null) {
     return null;
   }
 
   if (typeof kategoriAI !== 'string') {
-    throw new Error('Kategori AI pengajuan izin harus berupa teks atau null.');
+    throw new Error(
+      'Kategori AI pengajuan izin harus berupa teks atau null.',
+    );
   }
 
   const trimmed = kategoriAI.trim();
+
   if (!trimmed) {
     return null;
   }
@@ -113,25 +202,58 @@ function validateSubmitInput(input: SubmitLeaveRequestInput): {
   nama: string;
   alasan: string;
   kategoriAI: string | null;
+  sentimenAI: LeaveAiSentiment | null;
+  statusAnalisisAI: LeaveAiAnalysisStatus;
 } {
-  const sessionId = typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
+  const sessionId =
+    typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
+
   if (!sessionId) {
     throw new Error('ID sesi wajib diisi untuk mengajukan izin.');
   }
 
   const uid = typeof input.uid === 'string' ? input.uid.trim() : '';
+
   if (!uid) {
     throw new Error('UID praktikan wajib diisi untuk mengajukan izin.');
   }
 
   const nama = typeof input.nama === 'string' ? input.nama.trim() : '';
+
   if (!nama) {
     throw new Error('Nama praktikan wajib diisi untuk mengajukan izin.');
   }
 
   const reasonError = validateLeaveReason(input.alasan);
+
   if (reasonError) {
     throw new Error(reasonError);
+  }
+
+  const sentimenAI = input.sentimenAI ?? null;
+
+  if (
+    sentimenAI !== null &&
+    !VALID_AI_SENTIMENTS.has(sentimenAI)
+  ) {
+    throw new Error('Hasil sentimen AI tidak dikenali.');
+  }
+
+  const statusAnalisisAI =
+    input.statusAnalisisAI ??
+    (sentimenAI !== null ? 'berhasil' : 'tidak_tersedia');
+
+  if (!VALID_AI_ANALYSIS_STATUSES.has(statusAnalisisAI)) {
+    throw new Error('Status analisis AI tidak dikenali.');
+  }
+
+  if (
+    (statusAnalisisAI === 'berhasil' && sentimenAI === null) ||
+    (statusAnalisisAI === 'tidak_tersedia' && sentimenAI !== null)
+  ) {
+    throw new Error(
+      'Hasil sentimen AI tidak sesuai dengan status analisisnya.',
+    );
   }
 
   return {
@@ -140,6 +262,8 @@ function validateSubmitInput(input: SubmitLeaveRequestInput): {
     nama,
     alasan: input.alasan.trim(),
     kategoriAI: normalizeKategoriAI(input.kategoriAI),
+    sentimenAI,
+    statusAnalisisAI,
   };
 }
 
@@ -154,10 +278,18 @@ async function resolveLeaveWritePermissionError(
     where('sessionId', '==', sessionId),
     limit(1),
   );
-  const attendanceRef = doc(db, 'sessions', sessionId, 'attendance', uid);
+
+  const attendanceRef = doc(
+    db,
+    'sessions',
+    sessionId,
+    'attendance',
+    uid,
+  );
 
   let duplicateSnap;
   let attendanceSnap;
+
   try {
     [duplicateSnap, attendanceSnap] = await Promise.all([
       getDocs(duplicateQuery),
@@ -165,6 +297,7 @@ async function resolveLeaveWritePermissionError(
     ]);
   } catch (checkError) {
     const checkCode = (checkError as { code?: string })?.code;
+
     if (
       checkCode &&
       checkCode !== 'permission-denied' &&
@@ -172,6 +305,7 @@ async function resolveLeaveWritePermissionError(
     ) {
       return mapPraktikanFirestoreError(checkError);
     }
+
     // Confirmation checks failed with permission/unknown; surface original Firestore error.
     return mapPraktikanFirestoreError(originalError);
   }
@@ -195,8 +329,7 @@ async function resolveLeaveWritePermissionError(
 
 /**
  * Subscribe real-time ke seluruh pengajuan izin milik Praktikan saat ini.
- * Wajib memakai filter `where('uid', '==', uid)` agar lolos firestore.rules dan
- * diurutkan di JavaScript (terbaru ke terlama) agar tidak membutuhkan composite index.
+ * Menggunakan filter uid agar sesuai dengan Firestore Rules.
  */
 export function subscribeMyLeaveRequests(
   uid: string,
@@ -204,11 +337,15 @@ export function subscribeMyLeaveRequests(
   onError: (error: Error) => void,
 ): () => void {
   const trimmedUid = typeof uid === 'string' ? uid.trim() : '';
+
   if (!trimmedUid) {
-    throw new Error('UID praktikan wajib diisi untuk memantau pengajuan izin.');
+    throw new Error(
+      'UID praktikan wajib diisi untuk memantau pengajuan izin.',
+    );
   }
 
   let active = true;
+
   const leaveRequestsQuery = query(
     collection(db, 'leaveRequests'),
     where('uid', '==', trimmedUid),
@@ -223,8 +360,12 @@ export function subscribeMyLeaveRequests(
 
       try {
         const mapped = snapshot.docs.map((docSnap) =>
-          mapLeaveRequestDoc(docSnap.id, docSnap.data() as Record<string, unknown>),
+          mapLeaveRequestDoc(
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>,
+          ),
         );
+
         mapped.sort(compareLeaveRequestsNewestFirst);
         onData(mapped);
       } catch (error) {
@@ -235,6 +376,7 @@ export function subscribeMyLeaveRequests(
       if (!active) {
         return;
       }
+
       onError(mapPraktikanFirestoreError(error));
     },
   );
@@ -246,26 +388,44 @@ export function subscribeMyLeaveRequests(
 }
 
 /**
- * Mengirim pengajuan izin baru milik Praktikan ke `leaveRequests/{sessionId}_{uid}`.
- * Melakukan pra-cek duplikasi via query `where(uid) + where(sessionId)` dan pra-cek
- * kehadiran di `sessions/{sessionId}/attendance/{uid}` sebelum menulis tepat 7 field.
+ * Mengirim pengajuan izin baru milik Praktikan ke
+ * leaveRequests/{sessionId}_{uid}.
+ *
+ * Melakukan pra-cek duplikasi dan pra-cek kehadiran sebelum menulis dokumen.
  */
 export async function submitPraktikanLeaveRequest(
   input: SubmitLeaveRequestInput,
 ): Promise<void> {
-  const { sessionId, uid, nama, alasan, kategoriAI } = validateSubmitInput(input);
+  const {
+    sessionId,
+    uid,
+    nama,
+    alasan,
+    kategoriAI,
+    sentimenAI,
+    statusAnalisisAI,
+  } = validateSubmitInput(input);
 
-  // Query by uid + sessionId instead of getDoc(id) because rules forbid reading missing leaveRequests docs.
+  // Query berdasarkan uid + sessionId karena rules membatasi
+  // pembacaan dokumen leaveRequests yang belum ada.
   const duplicateQuery = query(
     collection(db, 'leaveRequests'),
     where('uid', '==', uid),
     where('sessionId', '==', sessionId),
     limit(1),
   );
-  const attendanceRef = doc(db, 'sessions', sessionId, 'attendance', uid);
+
+  const attendanceRef = doc(
+    db,
+    'sessions',
+    sessionId,
+    'attendance',
+    uid,
+  );
 
   let duplicateSnap;
   let attendanceSnap;
+
   try {
     [duplicateSnap, attendanceSnap] = await Promise.all([
       getDocs(duplicateQuery),
@@ -276,7 +436,9 @@ export async function submitPraktikanLeaveRequest(
   }
 
   if (!duplicateSnap.empty) {
-    throw new Error('Anda sudah pernah mengajukan izin untuk sesi ini.');
+    throw new Error(
+      'Anda sudah pernah mengajukan izin untuk sesi ini.',
+    );
   }
 
   if (attendanceSnap.exists()) {
@@ -285,7 +447,11 @@ export async function submitPraktikanLeaveRequest(
     );
   }
 
-  const leaveDocRef = doc(db, 'leaveRequests', `${sessionId}_${uid}`);
+  const leaveDocRef = doc(
+    db,
+    'leaveRequests',
+    `${sessionId}_${uid}`,
+  );
 
   try {
     await setDoc(leaveDocRef, {
@@ -294,13 +460,23 @@ export async function submitPraktikanLeaveRequest(
       sessionId,
       alasan,
       kategoriAI,
+      sentimenAI,
+      statusAnalisisAI,
       status: 'menunggu',
       createdAt: serverTimestamp(),
     });
   } catch (error) {
-    if (error instanceof FirebaseError && error.code === 'permission-denied') {
-      throw await resolveLeaveWritePermissionError(uid, sessionId, error);
+    if (
+      error instanceof FirebaseError &&
+      error.code === 'permission-denied'
+    ) {
+      throw await resolveLeaveWritePermissionError(
+        uid,
+        sessionId,
+        error,
+      );
     }
+
     throw mapPraktikanFirestoreError(error);
   }
 }
