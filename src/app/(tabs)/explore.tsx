@@ -13,6 +13,7 @@ import { usePraktikanLeaveRequests } from '@/features/praktikan/hooks/use-prakti
 import { usePraktikanSessions } from '@/features/praktikan/hooks/use-praktikan-sessions';
 import { useMyAttendanceMap } from '@/features/praktikan/hooks/use-session-attendance';
 import { Screen, ScreenTitle } from '@/features/praktikan/ui/praktikan-ui';
+import { isPraktikanRole } from '@/types/user';
 
 /**
  * Tab Riwayat Kehadiran Praktikan. Tampilan ada di `AttendanceHistory`; layar ini
@@ -34,7 +35,7 @@ export default function AttendanceHistoryScreen() {
     );
   }
 
-  if (role !== 'praktikan') {
+  if (!isPraktikanRole(role)) {
     return (
       <Screen>
         <ScreenTitle title="Riwayat Kehadiran" />

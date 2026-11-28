@@ -43,6 +43,7 @@ import {
 import { showLeaveSubmitSuccessAlert } from '@/features/praktikan/utils/leave-feedback';
 import { formatClock, formatSessionDate } from '@/utils/session-time';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { isPraktikanRole } from '@/types/user';
 
 /** Lokasi yang lebih tua dari ini diambil ulang sebelum presensi dikirim. */
 const LOCATION_MAX_AGE_MS = 60_000;
@@ -65,7 +66,7 @@ export default function AttendanceScreen() {
     return <PraktikanLoadingState fullScreen message="Memeriksa akun..." />;
   }
 
-  if (role !== 'praktikan') {
+  if (!isPraktikanRole(role)) {
     return (
       <ScreenShell>
         <PraktikanEmptyState

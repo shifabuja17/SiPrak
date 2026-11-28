@@ -33,7 +33,6 @@ import { useAuth } from '@/context/AuthContext';
 import {
   ensureDefaultLaboratories,
   subscribeLaboratories,
-  type LaboratoryId,
   type LaboratoryLocation,
 } from '@/features/assistant/services/laboratory-service';
 import { TAB_BAR_SPACE } from '@/features/praktikan/ui/praktikan-ui';
@@ -48,6 +47,7 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 
 import MapsUnavailable from '@/features/maps/maps-unavailable';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { isAslabRole } from '@/types/user';
 
 const INITIAL_REGION: Region = {
   latitude: -7.0486375,
@@ -105,7 +105,7 @@ function LabChipStrip({
   elevated = false,
 }: {
   laboratories: LaboratoryLocation[];
-  selectedLabId: LaboratoryId | null;
+  selectedLabId: string | null;
   onSelect: (lab: LaboratoryLocation) => void;
   elevated?: boolean;
 }) {
@@ -470,7 +470,7 @@ function LabMap() {
   const [error, setError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
-  const [selectedLabId, setSelectedLabId] = useState<LaboratoryId | null>(null);
+  const [selectedLabId, setSelectedLabId] = useState<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [mapLayoutReady, setMapLayoutReady] = useState(false);
   const [locationFeedback, setLocationFeedback] = useState<string | null>(null);
@@ -551,7 +551,7 @@ function LabMap() {
     }
 
     let active = true;
-    let seeding = role === 'asisten';
+    let seeding = isAslabRole(role);
     setLoading(true);
     setError(null);
 
@@ -571,7 +571,7 @@ function LabMap() {
       },
     );
 
-    if (role === 'asisten') {
+    if (isAslabRole(role)) {
       ensureDefaultLaboratories()
         .then(() => {
           if (!active) return;
@@ -806,11 +806,11 @@ function LabMap() {
       ]}
     >
       {/* Asisten mengatur koordinat & radius 4 titik lokasi (FR-10, FR-11) dari peta. */}
-      {role === 'asisten' ? (
+      {isAslabRole(role) ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Atur lokasi laboratorium"
-          onPress={() => router.push('/assistant/laboratories' as Href)}
+          onPress={() => router.navigate('/aslab/laboratories' as Href)}
           style={({ pressed }) => [styles.fab, pressed && styles.pressed]}
         >
           <SettingsIcon />

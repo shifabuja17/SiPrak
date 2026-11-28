@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FONT } from '@/constants/fonts';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { ROLE_OPTIONS, type Role } from '@/types/user';
 
 /** Kerangka layar login/registrasi: logo SiPrak, judul, dan konten form. */
 export function AuthShell({
@@ -77,6 +78,52 @@ export function AuthField({ label, style, ...inputProps }: AuthFieldProps) {
 }
 
 /** Pesan galat inline (validasi input, gagal login, dll). */
+/** Pemilih peran akun pada form registrasi (Praktikan, Asprak, Aslab). */
+export function AuthRoleSelector({
+  label,
+  value,
+  onChange,
+  disabled = false,
+}: {
+  label: string;
+  value: Role;
+  onChange: (role: Role) => void;
+  disabled?: boolean;
+}) {
+  const selectedOption = ROLE_OPTIONS.find((item) => item.value === value);
+
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <View style={styles.roleRow} accessibilityRole="radiogroup" accessibilityLabel={label}>
+        {ROLE_OPTIONS.map((option) => {
+          const selected = option.value === value;
+          return (
+            <Pressable
+              key={option.value}
+              accessibilityRole="radio"
+              accessibilityState={{ selected, disabled }}
+              disabled={disabled}
+              onPress={() => onChange(option.value)}
+              style={({ pressed }) => [
+                styles.roleOption,
+                selected && styles.roleOptionActive,
+                disabled && styles.roleOptionDisabled,
+                pressed && !disabled && !selected && styles.pressed,
+              ]}
+            >
+              <Text style={[styles.roleOptionText, selected && styles.roleOptionTextActive]}>
+                {option.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {selectedOption ? <Text style={styles.roleHint}>{selectedOption.description}</Text> : null}
+    </View>
+  );
+}
+
 export function AuthError({ message }: { message: string }) {
   if (!message) return null;
   return (
@@ -150,6 +197,43 @@ export function AuthLink({
 }
 
 const styles = StyleSheet.create({
+  roleRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  roleOption: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderColor: BORDER_COLOR,
+    borderRadius: 14,
+    borderWidth: 1,
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: 46,
+    paddingHorizontal: 8,
+    paddingVertical: 10,
+  },
+  roleOptionActive: {
+    backgroundColor: '#F47321',
+    borderColor: '#F47321',
+  },
+  roleOptionDisabled: {
+    opacity: 0.6,
+  },
+  roleOptionText: {
+    fontFamily: FONT.bold,
+    color: '#111014',
+    fontSize: 13,
+  },
+  roleOptionTextActive: {
+    color: '#FFFFFF',
+  },
+  roleHint: {
+    fontFamily: FONT.regular,
+    color: '#666666',
+    fontSize: 12,
+    lineHeight: 17,
+  },
   flex: { flex: 1 },
   safeArea: {
     flex: 1,
