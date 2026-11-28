@@ -29,6 +29,12 @@ import {
   type UserMatchIdentifier,
   type UsersLookupMap,
 } from '@/features/bulk';
+import {
+  MAX_ATOMIC_TRANSFER_USERS,
+  validateAndBuildTransferPlan,
+  type TransferMemberItemResult,
+  type TransferMembersResult,
+} from './lab-member-transfer-core';
 import { db } from '@/lib/firebase';
 import {
   DEFAULT_FINE_NOMINAL,
@@ -68,6 +74,12 @@ export {
   type LookupUserRecord,
   type UsersLookupMap,
 } from '@/features/bulk';
+export {
+  MAX_ATOMIC_TRANSFER_USERS,
+  type TransferMemberItemResult,
+  type TransferMemberItemStatus,
+  type TransferMembersResult,
+} from './lab-member-transfer-core';
 
 const USERS_COLLECTION = 'users';
 
@@ -162,6 +174,16 @@ function mapLabMemberDoc(docId: string, data: DocumentData): LabMember {
     userId,
     peran,
     aktif: data.aktif,
+    transferredTo:
+      typeof data.transferredTo === 'string' &&
+      data.transferredTo.trim().length > 0
+        ? data.transferredTo.trim()
+        : null,
+    transferredFrom:
+      typeof data.transferredFrom === 'string' &&
+      data.transferredFrom.trim().length > 0
+        ? data.transferredFrom.trim()
+        : null,
     createdAt: toDateOrNull(data.createdAt),
     updatedAt: toDateOrNull(data.updatedAt),
   };
@@ -1024,5 +1046,267 @@ export function bulkInsertAsprak(
     labId,
     LAB_MEMBER_ROLES.ASPRAK,
     acceptedRows,
+  );
+}
+
+// ==========================================
+// PEMINDAHAN ANGGOTA ATOMIK (FR-09 & FR-10)
+// ==========================================
+
+async function executeMemberTransferByRole(
+  sourceLabId: string,
+  targetLabId: string,
+  userIds: readonly string[],
+  peran: LabMemberRole,
+): Promise<TransferMembersResult> {
+  const cleanSourceLabId = sourceLabId.trim();
+  const cleanTargetLabId = targetLabId.trim();
+
+  const deduplicatedUserIds: string[] = [];
+  const seenUids = new Set<string>();
+  for (const rawUid of userIds) {
+    const cleanUid = typeof rawUid === 'string' ? rawUid.trim() : '';
+    if (!cleanUid || seenUids.has(cleanUid)) continue;
+    seenUids.add(cleanUid);
+    deduplicatedUserIds.push(cleanUid);
+  }
+
+  // Tolak cepat sebelum membaca Firestore bila argumen dasar tidak valid atau melewati batas batch.
+  if (
+    !cleanSourceLabId ||
+    cleanSourceLabId.includes('/') ||
+    !cleanTargetLabId ||
+    cleanTargetLabId.includes('/') ||
+    cleanSourceLabId === cleanTargetLabId ||
+    deduplicatedUserIds.length === 0 ||
+    deduplicatedUserIds.length > MAX_ATOMIC_TRANSFER_USERS
+  ) {
+    const earlyValidation = validateAndBuildTransferPlan({
+      peran,
+      sourceLabId: cleanSourceLabId,
+      targetLabId: cleanTargetLabId,
+      sourceLab: null,
+      targetLab: null,
+      userIds: deduplicatedUserIds,
+      sourceMembersByUserId: new Map(),
+      targetMembersByUserId: new Map(),
+    });
+
+    return {
+      peran,
+      sourceLabId: cleanSourceLabId,
+      sourceLabName: cleanSourceLabId,
+      targetLabId: cleanTargetLabId,
+      targetLabName: cleanTargetLabId,
+      mataKuliahId: null,
+      requestedCount: deduplicatedUserIds.length,
+      transferredCount: 0,
+      failedCount: earlyValidation.failures.length,
+      transferredUserIds: [],
+      deactivatedMemberIds: [],
+      activatedMemberIds: [],
+      error: earlyValidation.summaryError,
+      items: earlyValidation.failures,
+    };
+  }
+
+  try {
+    // Hanya membaca koleksi `laboratories` dan `labMembers`. Tidak pernah membaca,
+    // mengubah, atau menghapus dokumen pada koleksi `schedules` maupun `sessions`.
+    const [sourceLabSnap, targetLabSnap, sourceMemberSnaps, targetMemberSnaps] =
+      await Promise.all([
+        getDoc(doc(db, LABORATORIES_COLLECTION, cleanSourceLabId)),
+        getDoc(doc(db, LABORATORIES_COLLECTION, cleanTargetLabId)),
+        Promise.all(
+          deduplicatedUserIds.map((uid) =>
+            getDoc(
+              doc(
+                db,
+                LAB_MEMBERS_COLLECTION,
+                buildLabMemberId(cleanSourceLabId, uid),
+              ),
+            ),
+          ),
+        ),
+        Promise.all(
+          deduplicatedUserIds.map((uid) =>
+            getDoc(
+              doc(
+                db,
+                LAB_MEMBERS_COLLECTION,
+                buildLabMemberId(cleanTargetLabId, uid),
+              ),
+            ),
+          ),
+        ),
+      ]);
+
+    const sourceLab = sourceLabSnap.exists()
+      ? mapLaboratoryDocSummary(sourceLabSnap.id, sourceLabSnap.data())
+      : null;
+    const targetLab = targetLabSnap.exists()
+      ? mapLaboratoryDocSummary(targetLabSnap.id, targetLabSnap.data())
+      : null;
+
+    const sourceMembersByUserId = new Map<string, LabMember>();
+    const targetMembersByUserId = new Map<string, LabMember>();
+    const targetCreatedAtByUserId = new Map<string, Timestamp | Date | null>();
+
+    sourceMemberSnaps.forEach((snap) => {
+      if (!snap.exists()) return;
+      const mapped = mapLabMemberDoc(snap.id, snap.data());
+      sourceMembersByUserId.set(mapped.userId, mapped);
+    });
+
+    targetMemberSnaps.forEach((snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data();
+      const mapped = mapLabMemberDoc(snap.id, data);
+      targetMembersByUserId.set(mapped.userId, mapped);
+      targetCreatedAtByUserId.set(mapped.userId, data.createdAt ?? null);
+    });
+
+    const plan = validateAndBuildTransferPlan({
+      peran,
+      sourceLabId: cleanSourceLabId,
+      targetLabId: cleanTargetLabId,
+      sourceLab,
+      targetLab,
+      userIds: deduplicatedUserIds,
+      sourceMembersByUserId,
+      targetMembersByUserId,
+    });
+
+    if (!plan.ok) {
+      return {
+        peran,
+        sourceLabId: cleanSourceLabId,
+        sourceLabName: sourceLab?.nama ?? cleanSourceLabId,
+        targetLabId: cleanTargetLabId,
+        targetLabName: targetLab?.nama ?? cleanTargetLabId,
+        mataKuliahId: plan.mataKuliahId,
+        requestedCount: deduplicatedUserIds.length,
+        transferredCount: 0,
+        failedCount: plan.failures.length,
+        transferredUserIds: [],
+        deactivatedMemberIds: [],
+        activatedMemberIds: [],
+        error: plan.summaryError,
+        items: plan.failures,
+      };
+    }
+
+    const batch = writeBatch(db);
+
+    for (const entry of plan.entries) {
+      const sourceRef = doc(db, LAB_MEMBERS_COLLECTION, entry.sourceMemberId);
+      const targetRef = doc(db, LAB_MEMBERS_COLLECTION, entry.targetMemberId);
+      const existingTargetCreatedAt = targetCreatedAtByUserId.get(entry.userId);
+
+      batch.update(sourceRef, {
+        aktif: false,
+        transferredTo: cleanTargetLabId,
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(targetRef, {
+        labId: cleanTargetLabId,
+        userId: entry.userId,
+        peran,
+        aktif: true,
+        transferredFrom: cleanSourceLabId,
+        createdAt: existingTargetCreatedAt ?? serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+
+    const items: TransferMemberItemResult[] = plan.entries.map((entry) => ({
+      userId: entry.userId,
+      sourceMemberId: entry.sourceMemberId,
+      targetMemberId: entry.targetMemberId,
+      status: 'transferred',
+      reason: entry.reactivateTarget
+        ? 'Berhasil dipindahkan (keanggotaan nonaktif di lab tujuan diaktifkan kembali).'
+        : 'Berhasil dipindahkan ke laboratorium tujuan.',
+    }));
+
+    return {
+      peran,
+      sourceLabId: cleanSourceLabId,
+      sourceLabName: sourceLab?.nama ?? cleanSourceLabId,
+      targetLabId: cleanTargetLabId,
+      targetLabName: targetLab?.nama ?? cleanTargetLabId,
+      mataKuliahId: plan.mataKuliahId,
+      requestedCount: deduplicatedUserIds.length,
+      transferredCount: plan.entries.length,
+      failedCount: 0,
+      transferredUserIds: plan.entries.map((entry) => entry.userId),
+      deactivatedMemberIds: plan.entries.map((entry) => entry.sourceMemberId),
+      activatedMemberIds: plan.entries.map((entry) => entry.targetMemberId),
+      error: null,
+      items,
+    };
+  } catch (error) {
+    const mapped = mapLabMemberError(error);
+    const items: TransferMemberItemResult[] = deduplicatedUserIds.map((uid) => ({
+      userId: uid,
+      sourceMemberId: buildLabMemberId(cleanSourceLabId, uid),
+      targetMemberId: buildLabMemberId(cleanTargetLabId, uid),
+      status: 'failed',
+      reason: `Pemindahan atomik gagal: ${mapped.message}`,
+    }));
+
+    return {
+      peran,
+      sourceLabId: cleanSourceLabId,
+      sourceLabName: cleanSourceLabId,
+      targetLabId: cleanTargetLabId,
+      targetLabName: cleanTargetLabId,
+      mataKuliahId: null,
+      requestedCount: deduplicatedUserIds.length,
+      transferredCount: 0,
+      failedCount: items.length,
+      transferredUserIds: [],
+      deactivatedMemberIds: [],
+      activatedMemberIds: [],
+      error: mapped.message,
+      items,
+    };
+  }
+}
+
+/**
+ * Memindahkan 1 atau banyak Praktikan ke laboratorium lain dengan validasi ketat
+ * pada `mataKuliahId` yang sama menggunakan atomic `writeBatch` (FR-09).
+ */
+export function transferPraktikan(
+  sourceLabId: string,
+  targetLabId: string,
+  userIds: readonly string[],
+): Promise<TransferMembersResult> {
+  return executeMemberTransferByRole(
+    sourceLabId,
+    targetLabId,
+    userIds,
+    LAB_MEMBER_ROLES.PRAKTIKAN,
+  );
+}
+
+/**
+ * Memindahkan Asprak antar laboratorium secara atomik melalui koleksi `labMembers`
+ * tanpa mengubah dokumen jadwal (`schedules`) maupun sesi (`sessions`) lama (FR-10).
+ */
+export function transferAsprak(
+  sourceLabId: string,
+  targetLabId: string,
+  userIds: readonly string[],
+): Promise<TransferMembersResult> {
+  return executeMemberTransferByRole(
+    sourceLabId,
+    targetLabId,
+    userIds,
+    LAB_MEMBER_ROLES.ASPRAK,
   );
 }

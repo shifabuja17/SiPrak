@@ -2,8 +2,6 @@ import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -54,7 +52,7 @@ function formatRupiah(amount: number): string {
 /**
  * Halaman Detail Anggota Laboratorium (Aslab): menampilkan ringkasan & daftar real-time
  * Praktikan aktif dan Asprak aktif dari `labMembers`, serta tombol akses terpisah untuk
- * Tambah Praktikan (FR-05), Tambah Asprak (FR-06), dan placeholder Transfer (FR-09/FR-10).
+ * Tambah Praktikan (FR-05), Tambah Asprak (FR-06), Pindah Praktikan (FR-09), dan Pindah Asprak (FR-10).
  */
 export default function LabMemberDetailScreen() {
   const { labId: routeLabId } = useLocalSearchParams<{ labId: string }>();
@@ -279,24 +277,33 @@ export default function LabMemberDetailScreen() {
             />
           </View>
 
-          {/* TODO: FR-09 & FR-10 Transfer Praktikan/Asprak */}
-          <Pressable
-            accessibilityRole="button"
-            onPress={() =>
-              Alert.alert(
-                'Segera Tersedia',
-                'Fitur Transfer Praktikan & Asprak (FR-09 & FR-10) akan dihubungkan pada tahap berikutnya.',
-              )
-            }
-            style={({ pressed }) => [
-              styles.transferPlaceholderBtn,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.transferPlaceholderText}>
-              Pindahkan Praktikan / Asprak (FR-09 & FR-10 — Segera Hadir)
-            </Text>
-          </Pressable>
+          <Text style={styles.sectionSubheading}>
+            Pindahkan Anggota Laboratorium
+          </Text>
+          <View style={styles.actionRow}>
+            <PillButton
+              label="Pindah Praktikan"
+              variant="outline"
+              disabled={!lab}
+              onPress={() =>
+                router.push(
+                  `/aslab/transfer-praktikan?labId=${encodeURIComponent(trimmedLabId)}` as Href,
+                )
+              }
+              style={styles.actionButton}
+            />
+            <PillButton
+              label="Pindah Asprak"
+              variant="outline"
+              disabled={!lab}
+              onPress={() =>
+                router.push(
+                  `/aslab/transfer-asprak?labId=${encodeURIComponent(trimmedLabId)}` as Href,
+                )
+              }
+              style={styles.actionButton}
+            />
+          </View>
         </SoftCard>
 
         <SegmentedTabs
@@ -423,23 +430,11 @@ const styles = StyleSheet.create({
     minHeight: 44,
     paddingHorizontal: 10,
   },
-  transferPlaceholderBtn: {
-    alignItems: 'center',
-    borderColor: UI.border,
-    borderRadius: 999,
-    borderStyle: 'dashed',
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  transferPlaceholderText: {
+  sectionSubheading: {
     color: UI.muted,
-    fontFamily: FONT.semibold,
+    fontFamily: FONT.bold,
     fontSize: 12,
-    textAlign: 'center',
-  },
-  pressed: {
-    opacity: 0.72,
+    marginTop: 4,
   },
   loadingBox: {
     alignItems: 'center',
