@@ -25,7 +25,11 @@ import {
 
 import { unregisterDeviceForUser } from '../features/notifications/services/push-token-service';
 import { auth, db } from '../lib/firebase';
-import type { Role, UserProfile } from '../types/user';
+import {
+  normalizeRole,
+  type Role,
+  type UserProfile,
+} from '../types/user';
 
 // ==========================================
 // TIPE AUTENTIKASI
@@ -61,14 +65,6 @@ const AuthContext = createContext<AuthContextValue | undefined>(
 );
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-// ==========================================
-// VALIDASI ROLE
-// ==========================================
-
-function isValidRole(value: unknown): value is Role {
-  return value === 'asisten' || value === 'praktikan';
-}
 
 // ==========================================
 // PESAN ERROR FIREBASE
@@ -147,13 +143,10 @@ export function AuthProvider({
         setAuthReady(true);
 
         if (!currentUser) {
-          // Pengguna belum login atau sudah logout.
           setProfile(null);
           setProfileError(null);
           setProfileLoading(false);
         } else {
-          // Hapus profil lama agar tidak tertukar
-          // ketika pengguna berganti akun.
           setProfile(null);
           setProfileError(null);
           setProfileLoading(true);
@@ -194,8 +187,13 @@ export function AuthProvider({
 
         const data = snapshot.data();
 
-        // Pastikan role sesuai dengan tipe aplikasi.
-        if (!isValidRole(data.role)) {
+        // Normalisasi role P1 ke format internal P2.
+        // ASPRAK / ASISTEN -> asisten.
+        // ASLAB -> aslab.
+        // PRAKTIKAN -> praktikan.
+        const normalizedRole = normalizeRole(data.role);
+
+        if (!normalizedRole) {
           setProfile(null);
           setProfileError(
             'Role akun tidak valid. Periksa field role pada dokumen Firestore.',
@@ -205,7 +203,6 @@ export function AuthProvider({
         }
 
         // Mengambil nama dari Firestore.
-        // Field nama menjadi prioritas utama.
         const nameCandidates: unknown[] = [
           data.nama,
           data.name,
@@ -234,13 +231,13 @@ export function AuthProvider({
             ? data.nim.trim()
             : null;
 
-        // Menyimpan profil terbaru ke Context.
+        // Menyimpan profil dengan role yang telah dinormalisasi.
         setProfile({
           uid: user.uid,
           nama,
           email,
           nim,
-          role: data.role,
+          role: normalizedRole,
         });
 
         setProfileError(null);
@@ -286,7 +283,6 @@ export function AuthProvider({
       setRegistering(true);
 
       try {
-        // Membuat akun Firebase Authentication.
         const credential =
           await createUserWithEmailAndPassword(
             auth,
@@ -295,8 +291,6 @@ export function AuthProvider({
           );
 
         try {
-          // Membuat profil pengguna di Firestore.
-          // Registrasi mandiri selalu menjadi Praktikan.
           await setDoc(
             doc(db, 'users', credential.user.uid),
             {
@@ -308,7 +302,6 @@ export function AuthProvider({
             },
           );
         } catch (error) {
-          // Menghapus akun Auth jika profil gagal dibuat.
           await deleteUser(credential.user).catch(() => {});
           throw error;
         }
@@ -356,7 +349,6 @@ export function AuthProvider({
 
   const logout = useCallback(async () => {
     try {
-      // Lepas token notifikasi perangkat ini dari akun sebelum sesi login berakhir.
       if (user) {
         await unregisterDeviceForUser(user.uid);
       }
