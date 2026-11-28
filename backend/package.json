@@ -1,0 +1,22 @@
+{
+  "name": "siprak-payment-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Backend pembayaran denda SiPrak (Midtrans Sandbox) untuk Vercel.",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "tsc -p tsconfig.test.json && node --test .test-dist/test/payment-logic.test.js",
+    "dev": "vercel dev"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.10.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@vercel/node": "^34.0.0",
+    "typescript": "~6.0.3"
+  }
+}
