@@ -58,6 +58,11 @@ function openDestination(data: Record<string, unknown> | undefined) {
       router.push('/(tabs)/schedule');
     } else if (type === 'leave_accepted' || type === 'leave_rejected') {
       router.push('/(tabs)/leave');
+    } else if (type === 'fine_created' || type === 'payment_failed' || type === 'payment_expired' || type === 'payment_pending') {
+      // Notifikasi dari backend pembayaran (FR-36): buka daftar tagihan.
+      router.push('/payments');
+    } else if (type === 'payment_success') {
+      router.push({ pathname: '/payments', params: { tab: 'history' } });
     }
   } catch (error) {
     console.warn('Gagal membuka halaman dari notifikasi:', error);

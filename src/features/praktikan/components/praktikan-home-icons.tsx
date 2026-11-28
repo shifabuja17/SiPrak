@@ -20,6 +20,27 @@ export function CheckIcon({ size, color }: { size: number; color: string }) {
   );
 }
 
+/** Dompet, tombol Tagihan di Beranda. */
+export function WalletIcon({ size, color }: { size: number; color: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M20.5 8.2V6.6C20.5 5.2 19.4 4 18 4H6C4.6 4 3.5 5.2 3.5 6.6V17.4C3.5 18.8 4.6 20 6 20H18C19.4 20 20.5 18.8 20.5 17.4V15.8"
+        stroke={color}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M21 8.5H16.2C14.4 8.5 13 9.9 13 11.7V12.3C13 14.1 14.4 15.5 16.2 15.5H21V8.5Z"
+        stroke={color}
+        strokeWidth={1.5}
+        strokeLinejoin="round"
+      />
+      <Path d="M16.5 12H16.8" stroke={color} strokeWidth={2} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
 /** Buku terbuka, filter kelas di Riwayat Kehadiran. */
 export function BookIcon({ size, color }: { size: number; color: string }) {
   return (

@@ -19,13 +19,14 @@ import { pickFeatured, sessionDayKey, wibDayKey } from '@/components/common/sess
 import { BORDER_COLOR, CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
 import { useAuth } from '@/context/AuthContext';
+import { useMyFines } from '@/features/payments/hooks/use-my-fines';
 import { NotificationStatusBanner } from '@/features/notifications/components/notification-status-banner';
 import type { PraktikanSession, SessionAttendanceDoc } from '@/features/praktikan/types';
 import { useFitCount } from '@/features/praktikan/hooks/use-fit-count';
 import { formatMeetingTitle } from '@/features/praktikan/utils/format';
 import { formatClock } from '@/utils/session-time';
 
-import { CheckIcon } from './praktikan-home-icons';
+import { CheckIcon, WalletIcon } from './praktikan-home-icons';
 import MonthPickerSheet from './month-picker-sheet';
 
 /**
@@ -170,6 +171,7 @@ export default function PraktikanHome({
   emptyState,
 }: PraktikanHomeProps) {
   const { profile } = useAuth();
+  const { unpaidCount } = useMyFines();
 
   const now = new Date();
   const todayKey = wibDayKey(now);
@@ -232,7 +234,16 @@ export default function PraktikanHome({
             </Text>
             <Text style={styles.greetingDate}>{greetingDate(now)}</Text>
           </View>
-          <View style={styles.avatarSpacer} />
+          {/* Tagihan denda: titik oranye bila ada yang belum lunas */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={unpaidCount > 0 ? `Tagihan, ${unpaidCount} belum dibayar` : 'Tagihan'}
+            onPress={() => router.push('/payments')}
+            style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
+          >
+            <WalletIcon size={24} color={C.ink} />
+            {unpaidCount > 0 ? <View style={styles.finesDot} /> : null}
+          </Pressable>
         </View>
 
         {banners ? <View style={styles.banners}>{banners}</View> : null}
@@ -672,6 +683,17 @@ const styles = StyleSheet.create({
     height: 50,
     justifyContent: 'center',
     width: 50,
+  },
+  finesDot: {
+    backgroundColor: C.accent,
+    borderColor: CARD_BG,
+    borderRadius: 6,
+    borderWidth: 2,
+    height: 12,
+    position: 'absolute',
+    right: 9,
+    top: 9,
+    width: 12,
   },
   avatarSpacer: {
     width: 50,

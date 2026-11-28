@@ -80,6 +80,8 @@ function RootNavigator() {
         {/* Halaman pendukung */}
         <Stack.Screen name="session/[id]" />
         <Stack.Screen name="attendance/[sessionId]" />
+        {/* Tagihan denda & riwayat pembayaran (juga tujuan deep link siprak://payments) */}
+        <Stack.Screen name="payments" />
       </Stack.Protected>
 
       {/* Navigasi khusus Asisten (Praktikan diarahkan kembali ke Jadwal) */}
