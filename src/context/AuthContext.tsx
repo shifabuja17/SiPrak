@@ -59,8 +59,14 @@ export interface RegisterInput {
   email: string;
   password: string;
   nim?: string;
-  role: Role;
 }
+
+/**
+ * Role yang ditulis saat pendaftaran mandiri. Pendaftaran di aplikasi hanya untuk
+ * Praktikan; akun Aslab & Asprak dibuat manual oleh pengelola (Firebase Console).
+ * Huruf kecil agar sesuai Security Rules (`role == 'praktikan'`) dan data lama.
+ */
+const SELF_REGISTER_ROLE = 'praktikan';
 
 const AuthContext = createContext<AuthContextValue | undefined>(
   undefined,
@@ -288,7 +294,6 @@ export function AuthProvider({
       const nama = input.nama.trim();
       const email = input.email.trim().toLowerCase();
       const nim = input.nim?.trim() || null;
-      const selectedRole = normalizeRole(input.role);
 
       if (!nama) {
         throw new Error('Nama wajib diisi.');
@@ -300,10 +305,6 @@ export function AuthProvider({
 
       if (input.password.length < 6) {
         throw new Error('Password minimal 6 karakter.');
-      }
-
-      if (!selectedRole) {
-        throw new Error('Role pengguna wajib dipilih (Aslab, Asprak, atau Praktikan).');
       }
 
       registeringRef.current = true;
@@ -319,14 +320,14 @@ export function AuthProvider({
           );
 
         try {
-          // Membuat profil pengguna di Firestore sesuai role yang dipilih.
+          // Membuat profil Praktikan di Firestore.
           await setDoc(
             doc(db, 'users', credential.user.uid),
             {
               nama,
               email,
               nim,
-              role: selectedRole,
+              role: SELF_REGISTER_ROLE,
               createdAt: serverTimestamp(),
             },
           );

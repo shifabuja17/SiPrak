@@ -121,7 +121,8 @@ service cloud.firestore {
       allow create: if isOwner(uid)
         && request.resource.data.keys().hasOnly(['nama', 'email', 'nim', 'role', 'createdAt'])
         && request.resource.data.keys().hasAll(['nama', 'email', 'role', 'createdAt'])
-        && request.resource.data.role in ['ASLAB', 'ASPRAK', 'PRAKTIKAN', 'praktikan']
+        // Pendaftaran mandiri hanya Praktikan; akun Aslab/Asprak dibuat manual oleh pengelola.
+        && request.resource.data.role == 'praktikan'
         && request.resource.data.email == request.auth.token.email.lower()
         && request.resource.data.nama is string
         && request.resource.data.nama.size() > 0
