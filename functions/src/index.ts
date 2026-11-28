@@ -10,7 +10,10 @@ import {
 import {setGlobalOptions} from "firebase-functions";
 import * as logger from "firebase-functions/logger";
 
-import {onDocumentCreated} from "firebase-functions/v2/firestore";
+import {
+  onDocumentCreated,
+  onDocumentUpdated,
+} from "firebase-functions/v2/firestore";
 
 // ==========================================
 // INITIALIZE FIREBASE ADMIN
@@ -63,7 +66,6 @@ function isNonNegativeInteger(value: unknown): value is number {
 }
 
 // ==========================================
-// FR-18 & FR-19
 // OTOMATIS MEMBUAT TAGIHAN DENDA
 // ==========================================
 
@@ -122,6 +124,7 @@ export const createFineForLateAttendance = onDocumentCreated(
     const fineId = `${sessionId}_${uid}`;
 
     const fineRef = db.collection("fines").doc(fineId);
+    const leaveRequestRef = db.doc(`leaveRequests/${sessionId}_${uid}`,);
 
     // ======================================
     // TRANSAKSI
@@ -139,6 +142,15 @@ export const createFineForLateAttendance = onDocumentCreated(
           reason: "Dokumen presensi tidak ditemukan.",
         };
       }
+
+      // Periksa apakah Praktikan sudah memiliki izin yang diterima.
+      const leaveRequestSnapshot = await transaction.get(
+        leaveRequestRef,
+      );
+
+      const hasApprovedLeave =
+        leaveRequestSnapshot.exists &&
+        leaveRequestSnapshot.data()?.status === "diterima";
 
       const attendance = attendanceSnapshot.data()!;
 
@@ -341,6 +353,15 @@ export const createFineForLateAttendance = onDocumentCreated(
         };
       }
 
+      // Praktikan dengan izin diterima tidak dikenai denda.
+      if (hasApprovedLeave) {
+        return {
+          status: "excused-by-approved-leave",
+          sessionId,
+          uid,
+        };
+      }
+
       // ====================================
       // MEMBACA NOMINAL DENDA
       // ====================================
@@ -380,7 +401,6 @@ export const createFineForLateAttendance = onDocumentCreated(
       }
 
       // ====================================
-      // FR-18 & FR-19
       // BUAT TAGIHAN OTOMATIS
       // ====================================
 
@@ -438,6 +458,138 @@ export const createFineForLateAttendance = onDocumentCreated(
       logger.warn(
         "Pembuatan tagihan dilewati.",
         result,
+      );
+    }
+  },
+);
+
+
+// ==========================================
+// PEMBEBASAN DENDA KARENA IZIN DITERIMA
+// ==========================================
+
+/**
+ * Trigger ketika status pengajuan izin diperbarui menjadi diterima.
+ *
+ * Path:
+ * leaveRequests/{requestId}
+ *
+ * Alur:
+ * 1. Memastikan status berubah menjadi diterima.
+ * 2. Membaca kembali dokumen izin dan tagihan denda.
+ * 3. Memastikan izin masih berstatus diterima.
+ * 4. Membebaskan tagihan jika masih belum dibayar.
+ * 5. Mempertahankan tagihan yang sudah dibayar atau diproses.
+ */
+export const waiveFineForApprovedLeave = onDocumentUpdated(
+  {
+    document: "leaveRequests/{requestId}",
+    retry: true,
+  },
+  async (event) => {
+    if (!event.data) {
+      logger.warn("Event pengajuan izin tidak memiliki data.");
+      return;
+    }
+
+    const before = event.data.before.data();
+    const after = event.data.after.data();
+
+    // Jalankan hanya ketika status berubah menjadi diterima.
+    if (
+      before.status === "diterima" ||
+      after.status !== "diterima"
+    ) {
+      return;
+    }
+
+    const uid = after.uid;
+    const sessionId = after.sessionId;
+
+    if (
+      typeof uid !== "string" ||
+      uid.trim().length === 0 ||
+      typeof sessionId !== "string" ||
+      sessionId.trim().length === 0
+    ) {
+      logger.error(
+        "Pengajuan izin tidak memiliki uid atau sessionId valid.",
+        {requestId: event.params.requestId},
+      );
+      return;
+    }
+
+    const leaveRequestRef = event.data.after.ref;
+
+    const fineId = `${sessionId}_${uid}`;
+    const fineRef = db.collection("fines").doc(fineId);
+
+    const result = await db.runTransaction(async (transaction) => {
+      // Seluruh dokumen harus dibaca sebelum melakukan write.
+      const [leaveSnapshot, fineSnapshot] = await Promise.all([
+        transaction.get(leaveRequestRef),
+        transaction.get(fineRef),
+      ]);
+
+      if (!leaveSnapshot.exists) {
+        return {status: "leave-request-not-found"};
+      }
+
+      const leaveRequest = leaveSnapshot.data()!;
+
+      // Pastikan izin masih diterima.
+      if (leaveRequest.status !== "diterima") {
+        return {status: "leave-not-approved"};
+      }
+
+      if (!fineSnapshot.exists) {
+        return {status: "no-fine"};
+      }
+
+      const fine = fineSnapshot.data()!;
+
+      // Mencegah pembebasan berulang.
+      if (fine.status === "dibebaskan") {
+        return {status: "already-waived"};
+      }
+
+      // Hanya tagihan yang belum dibayar yang dapat dibebaskan.
+      if (fine.status !== "belum_dibayar") {
+        return {
+          status: "fine-not-waivable",
+          currentStatus: fine.status,
+        };
+      }
+
+      transaction.update(fineRef, {
+        status: "dibebaskan",
+        leaveRequestId: event.params.requestId,
+        waiverReason: "izin_diterima",
+        waivedBy:
+          typeof leaveRequest.reviewedBy === "string" ?
+            leaveRequest.reviewedBy :
+            null,
+        waivedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      return {
+        status: "waived",
+        fineId,
+        sessionId,
+        uid,
+      };
+    });
+
+    if (result.status === "waived") {
+      logger.info("Tagihan denda berhasil dibebaskan.", result);
+    } else {
+      logger.info(
+        "Pembebasan denda tidak dilakukan.",
+        {
+          ...result,
+          requestId: event.params.requestId,
+        },
       );
     }
   },
