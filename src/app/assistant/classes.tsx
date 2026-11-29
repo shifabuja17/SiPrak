@@ -125,6 +125,7 @@ interface ClassPageLaboratory {
 export default function AssistantClassesScreen() {
   const bottomSpace = useTabBottomSpace(40);
   const { profile, loading: authLoading } = useAuth();
+  const canManageClasses = profile?.role === 'aslab';
 
   const [classes, setClasses] = useState<PracticumClass[]>([]);
   const [loading, setLoading] = useState(true);
@@ -379,6 +380,8 @@ export default function AssistantClassesScreen() {
   // ==========================================
 
   function openCreateForm() {
+    if (!canManageClasses) return;
+
     setEditingClass(null);
     setForm(EMPTY_FORM);
     setScheduleForm(emptyScheduleForm());
@@ -392,6 +395,8 @@ export default function AssistantClassesScreen() {
   // ==========================================
 
   function openEditForm(item: PracticumClass) {
+    if (!canManageClasses) return;
+
     setEditingClass(item);
 
     setForm({
@@ -432,7 +437,10 @@ export default function AssistantClassesScreen() {
   // ==========================================
 
   async function handleSave() {
-    if (!profile) return;
+    if (!profile || !canManageClasses) {
+      setError('Hanya Aslab yang dapat menambah atau mengubah kelas dan jadwal.');
+      return;
+    }
 
     const lab = laboratories.find((item) => item.id === scheduleForm.labId);
     if (!lab) {
@@ -494,6 +502,8 @@ export default function AssistantClassesScreen() {
   // ==========================================
 
   function handleDelete(item: PracticumClass) {
+    if (!canManageClasses) return;
+
     setDeleteError('');
     setDeleteTarget(item);
   }
@@ -510,7 +520,7 @@ export default function AssistantClassesScreen() {
   // ==========================================
 
   async function confirmDelete() {
-    if (!deleteTarget) return;
+    if (!canManageClasses || !deleteTarget) return;
 
     try {
       setDeleting(true);
@@ -570,7 +580,7 @@ export default function AssistantClassesScreen() {
         </Text>
 
         <Text style={styles.mutedText}>
-          Halaman ini hanya dapat diakses oleh Asisten.
+          Halaman ini hanya dapat diakses oleh Aslab dan Asisten.
         </Text>
       </SafeAreaView>
     );
@@ -604,7 +614,9 @@ export default function AssistantClassesScreen() {
             </Text>
 
             <Text style={styles.subtitle}>
-              Kelola kelas praktikum, jadwal, dan pesertanya.
+              {canManageClasses
+                ? 'Kelola kelas praktikum, jadwal, dan pesertanya.'
+                : 'Lihat kelas dan jadwal praktikum pada laboratorium yang menjadi tanggung jawabmu.'}
             </Text>
           </View>
 
@@ -624,24 +636,26 @@ export default function AssistantClassesScreen() {
             </View>
           ) : null}
 
-          {/* HEADER DAFTAR KELAS + TOMBOL TAMBAH (sama dengan Sesi & Presensi) */}
+          {/* HEADER DAFTAR KELAS */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>
               Daftar Kelas
             </Text>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Tambah kelas"
-              style={({ pressed }) => [
-                styles.addButton,
-                pressed && styles.pressed,
-              ]}
-              onPress={openCreateForm}
-            >
-              <PlusIcon />
-              <Text style={styles.addButtonText}>Tambah Kelas</Text>
-            </Pressable>
+            {canManageClasses ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tambah kelas"
+                style={({ pressed }) => [
+                  styles.addButton,
+                  pressed && styles.pressed,
+                ]}
+                onPress={openCreateForm}
+              >
+                <PlusIcon />
+                <Text style={styles.addButtonText}>Tambah Kelas</Text>
+              </Pressable>
+            ) : null}
           </View>
 
           {/* KONDISI LOADING */}
@@ -666,8 +680,9 @@ export default function AssistantClassesScreen() {
               </Text>
 
               <Text style={styles.mutedText}>
-                Tambahkan kelas praktikum pertama untuk mulai
-                mengelola peserta dan jadwal.
+                {canManageClasses
+                  ? 'Tambahkan kelas praktikum pertama untuk mulai mengelola peserta dan jadwal.'
+                  : 'Belum ada kelas pada laboratorium yang menjadi tanggung jawabmu.'}
               </Text>
             </View>
 
@@ -698,25 +713,33 @@ export default function AssistantClassesScreen() {
                   </View>
                 ) : (
                   <Text style={styles.classMetaText}>
-                    Jadwal belum diatur. Tekan Edit untuk menentukan lab, hari, dan jam.
+                    {canManageClasses
+                      ? 'Jadwal belum diatur. Tekan Edit untuk menentukan lab, hari, dan jam.'
+                      : 'Jadwal kelas belum diatur.'}
                   </Text>
                 )}
 
-                {/* TOMBOL AKSI: pojok kanan bawah kartu */}
-                <IconButtonRow>
-                  <IconButton icon="edit" label="Edit kelas" onPress={() => openEditForm(item)} />
-                  <IconButton
-                    icon="people"
-                    label="Kelola peserta"
-                    tone="accent"
-                    onPress={() =>
-                      router.push({
-                        pathname: '/assistant/class-members/[classId]',
-                        params: { classId: item.id },
-                      })
-                    }
-                  />
-                </IconButtonRow>
+                {/* Hanya Aslab yang dapat mengubah kelas dan mengelola peserta. */}
+                {canManageClasses ? (
+                  <IconButtonRow>
+                    <IconButton
+                      icon="edit"
+                      label="Edit kelas"
+                      onPress={() => openEditForm(item)}
+                    />
+                    <IconButton
+                      icon="people"
+                      label="Kelola peserta"
+                      tone="accent"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/assistant/class-members/[classId]',
+                          params: { classId: item.id },
+                        })
+                      }
+                    />
+                  </IconButtonRow>
+                ) : null}
               </View>
             ))
           )}

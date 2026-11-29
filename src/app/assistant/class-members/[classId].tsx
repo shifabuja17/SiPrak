@@ -32,16 +32,15 @@ import {
 import PersonIcon from '@/components/common/person-icon';
 import { FONT } from '@/constants/fonts';
 import {
-  subscribeClassesByLabIds,
+  subscribeClassById,
+  subscribeClasses,
   type PracticumClass,
 } from '@/features/assistant/services/class-service';
 
 import {
-  subscribeSchedulesByLabIds,
+  subscribeSchedules,
   type PracticumSchedule,
 } from '@/features/assistant/services/schedule-service';
-
-import { subscribeAsprakLabIds } from '@/features/assistant/services/lab-access-service';
 import { classLabel } from '@/features/assistant/utils/class-label';
 
 function InfoLine({ label, value }: { label: string; value: string }) {
@@ -118,7 +117,7 @@ export default function ClassMembersScreen() {
   useEffect(() => {
     if (authLoading) return;
 
-    if (!profile || profile.role !== 'asisten' || !classId) {
+    if (!profile || profile.role !== 'aslab' || !classId) {
       setClassLoading(false);
       setMemberLoading(false);
       setUserLoading(false);
@@ -126,233 +125,134 @@ export default function ClassMembersScreen() {
     }
 
     let active = true;
-
+    let unsubscribeClass: (() => void) | undefined;
     let unsubscribeClasses: (() => void) | undefined;
     let unsubscribeSchedules: (() => void) | undefined;
     let unsubscribeMembers: (() => void) | undefined;
     let unsubscribeUsers: (() => void) | undefined;
-
-    let previousMembershipKey: string | null = null;
-    let subscribedClassId: string | null = null;
+    let detailListenersStarted = false;
 
     setClassLoading(true);
     setMemberLoading(true);
     setUserLoading(true);
     setPageError('');
-
     setCurrentClass(null);
     setClassSchedule(null);
     setClasses([]);
     setMembers([]);
     setAvailableUsers([]);
 
-    function stopMemberListeners() {
+    function stopDetailListeners() {
       unsubscribeMembers?.();
       unsubscribeMembers = undefined;
-
       unsubscribeUsers?.();
       unsubscribeUsers = undefined;
-
-      subscribedClassId = null;
+      detailListenersStarted = false;
     }
 
-    function stopLabListeners() {
-      unsubscribeClasses?.();
-      unsubscribeClasses = undefined;
-
-      unsubscribeSchedules?.();
-      unsubscribeSchedules = undefined;
-
-      stopMemberListeners();
+    function handleMemberError(error: Error) {
+      if (!active) return;
+      console.error('Gagal mengambil anggota kelas:', error);
+      setPageError(error.message);
+      setMemberLoading(false);
     }
 
-    const unsubscribeMemberships = subscribeAsprakLabIds(
-      profile.uid,
-      (labIds) => {
+    function handleUsersError(error: Error) {
+      if (!active) return;
+      console.error('Gagal mengambil daftar praktikan:', error);
+      setPageError(error.message);
+      setUserLoading(false);
+    }
+
+    // Aslab dapat membaca seluruh kelas dan jadwal sesuai Firestore Rules.
+    unsubscribeClasses = subscribeClasses(
+      (data) => {
+        if (!active) return;
+        setClasses(data);
+      },
+      (error) => {
+        if (!active) return;
+        console.error('Gagal mengambil daftar kelas:', error);
+        setPageError(error.message);
+      },
+    );
+
+    unsubscribeSchedules = subscribeSchedules(
+      (data) => {
+        if (!active) return;
+        const selectedSchedule = data.find(
+          (item) => item.classId === classId,
+        );
+        setClassSchedule(selectedSchedule ?? null);
+      },
+      (error) => {
+        if (!active) return;
+        console.error('Gagal mengambil jadwal kelas:', error);
+        setPageError(error.message);
+      },
+    );
+
+    // Detail kelas dipantau langsung berdasarkan ID.
+    unsubscribeClass = subscribeClassById(
+      classId,
+      (classData) => {
         if (!active) return;
 
-        const allowedLabIds = Array.from(
-          new Set(labIds.filter((id) => typeof id === 'string' && id.trim())),
-        ).sort();
+        setCurrentClass(classData);
+        setClassLoading(false);
 
-        const membershipKey = allowedLabIds.join('|');
-
-        // Jangan memasang ulang listener jika membership tidak berubah.
-        if (membershipKey === previousMembershipKey) return;
-
-        previousMembershipKey = membershipKey;
-
-        stopLabListeners();
-
-        setClasses([]);
-        setCurrentClass(null);
-        setClassSchedule(null);
-        setMembers([]);
-        setAvailableUsers([]);
-        setClassLoading(true);
-        setMemberLoading(true);
-        setUserLoading(true);
-        setPageError('');
-
-        if (allowedLabIds.length === 0) {
-          setClassLoading(false);
+        if (!classData) {
+          stopDetailListeners();
+          setMembers([]);
+          setAvailableUsers([]);
           setMemberLoading(false);
           setUserLoading(false);
-          setPageError(
-            'Kamu belum memiliki keanggotaan laboratorium yang aktif.',
-          );
+          setPageError('Kelas tidak ditemukan.');
           return;
         }
 
-        // ==================================
-        // KELAS HANYA DARI LAB MEMBERSHIP
-        // ==================================
+        setPageError('');
+        if (detailListenersStarted) return;
+        detailListenersStarted = true;
 
-        unsubscribeClasses = subscribeClassesByLabIds(
-          allowedLabIds,
+        // Hanya Aslab yang dapat membaca dan mengelola anggota kelas.
+        unsubscribeMembers = subscribeClassMembers(
+          classId,
           (data) => {
             if (!active) return;
-
-            setClasses(data);
-
-            const selectedClass = data.find(
-              (item) =>
-                item.id === classId &&
-                Boolean(item.labId) &&
-                allowedLabIds.includes(item.labId!),
-            );
-
-            setCurrentClass(selectedClass ?? null);
-            setClassLoading(false);
-
-            if (!selectedClass) {
-              stopMemberListeners();
-
-              setMembers([]);
-              setAvailableUsers([]);
-              setMemberLoading(false);
-              setUserLoading(false);
-
-              setPageError(
-                'Kelas tidak ditemukan atau bukan tanggung jawab laboratorium kamu.',
-              );
-              return;
-            }
-
-            setPageError('');
-
-            // Listener anggota cukup dibuat sekali untuk kelas terpilih.
-            if (subscribedClassId === selectedClass.id) return;
-
-            stopMemberListeners();
-            subscribedClassId = selectedClass.id;
-
-            setMemberLoading(true);
-            setUserLoading(true);
-
-            // ==================================
-            // ANGGOTA KELAS YANG SUDAH DIIZINKAN
-            // ==================================
-
-            unsubscribeMembers = subscribeClassMembers(
-              selectedClass.id,
-              (membersData) => {
-                if (!active) return;
-
-                setMembers(membersData);
-                setMemberLoading(false);
-              },
-              (error) => {
-                if (!active) return;
-
-                console.error('Gagal mengambil anggota kelas:', error);
-                setPageError(error.message);
-                setMemberLoading(false);
-              },
-            );
-
-            // Daftar praktikan yang dapat ditambahkan.
-            unsubscribeUsers = subscribeAvailablePraktikan(
-              (usersData) => {
-                if (!active) return;
-
-                setAvailableUsers(usersData);
-                setUserLoading(false);
-              },
-              (error) => {
-                if (!active) return;
-
-                console.error('Gagal mengambil daftar praktikan:', error);
-                setPageError(error.message);
-                setUserLoading(false);
-              },
-            );
-          },
-          (error) => {
-            if (!active) return;
-
-            console.error('Gagal mengambil kelas Asprak:', error);
-            setPageError(error.message);
-            setClassLoading(false);
+            setMembers(data);
             setMemberLoading(false);
-            setUserLoading(false);
-            setCurrentClass(null);
-
-            stopMemberListeners();
           },
+          handleMemberError,
         );
 
-        // ==================================
-        // JADWAL HANYA DARI LAB MEMBERSHIP
-        // ==================================
-
-        unsubscribeSchedules = subscribeSchedulesByLabIds(
-          allowedLabIds,
-          (scheduleData) => {
+        unsubscribeUsers = subscribeAvailablePraktikan(
+          (data) => {
             if (!active) return;
-
-            const selectedSchedule = scheduleData.find(
-              (item) =>
-                item.classId === classId &&
-                Boolean(item.labId) &&
-                allowedLabIds.includes(item.labId!),
-            );
-
-            setClassSchedule(selectedSchedule ?? null);
+            setAvailableUsers(data);
+            setUserLoading(false);
           },
-          (error) => {
-            if (!active) return;
-
-            console.error('Gagal mengambil jadwal kelas:', error);
-            setPageError(error.message);
-          },
+          handleUsersError,
         );
       },
       (error) => {
         if (!active) return;
-
-        console.error('Gagal mengambil membership Asprak:', error);
-
-        stopLabListeners();
-
-        setClasses([]);
+        console.error('Gagal mengambil detail kelas:', error);
         setCurrentClass(null);
-        setClassSchedule(null);
-        setMembers([]);
-        setAvailableUsers([]);
-
         setClassLoading(false);
         setMemberLoading(false);
         setUserLoading(false);
-        setPageError('Gagal memeriksa keanggotaan laboratorium.');
+        setPageError(error.message);
+        stopDetailListeners();
       },
     );
 
     return () => {
       active = false;
-
-      unsubscribeMemberships();
-      stopLabListeners();
+      unsubscribeClass?.();
+      unsubscribeClasses?.();
+      unsubscribeSchedules?.();
+      stopDetailListeners();
     };
   }, [profile, authLoading, classId]);
 
@@ -378,8 +278,12 @@ export default function ClassMembersScreen() {
   }, [availableUsers, memberIds, search]);
 
   // KELAS TUJUAN PINDAH PESERTA
+  // Peserta hanya boleh dipindahkan ke kelas pada laboratorium yang sama.
   const targetClasses = classes.filter(
-    (item) => item.id !== classId
+    (item) =>
+      item.id !== classId &&
+      Boolean(currentClass?.labId) &&
+      item.labId === currentClass?.labId,
   );
 
   const loading =
@@ -564,7 +468,7 @@ export default function ClassMembersScreen() {
     );
   }
 
-  if (profile.role !== 'asisten') {
+  if (profile.role !== 'aslab') {
     return (
       <SafeAreaView style={styles.centered} edges={['top']}>
         <Text style={styles.emptyTitle}>
@@ -572,7 +476,7 @@ export default function ClassMembersScreen() {
         </Text>
 
         <Text style={styles.mutedText}>
-          Halaman ini hanya dapat diakses oleh Asisten.
+          Halaman ini hanya dapat diakses oleh Aslab.
         </Text>
       </SafeAreaView>
     );
@@ -582,7 +486,11 @@ export default function ClassMembersScreen() {
     return (
       <SafeAreaView style={styles.centered} edges={['top']}>
         <Text style={styles.emptyTitle}>
-          Kelas Tidak Ditemukan
+          {pageError ? 'Gagal Memuat Kelas' : 'Kelas Tidak Ditemukan'}
+        </Text>
+
+        <Text style={styles.mutedText}>
+          {pageError || 'Kelas yang dipilih tidak tersedia.'}
         </Text>
 
         <Pressable

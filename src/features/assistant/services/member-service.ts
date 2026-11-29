@@ -169,36 +169,36 @@ export async function moveMemberToClass(
   targetClassId: string,
   uid: string
 ): Promise<void> {
-  if (
-    !sourceClassId.trim() ||
-    !targetClassId.trim() ||
-    !uid.trim()
-  ) {
+  const validSourceClassId = sourceClassId.trim();
+  const validTargetClassId = targetClassId.trim();
+  const validUid = uid.trim();
+
+  if (!validSourceClassId || !validTargetClassId || !validUid) {
     throw new Error('Data kelas atau praktikan tidak valid.');
   }
 
-  if (sourceClassId === targetClassId) {
+  if (validSourceClassId === validTargetClassId) {
     throw new Error('Praktikan sudah berada di kelas tersebut.');
   }
 
-  const sourceClassRef = doc(db, 'classes', sourceClassId);
-  const targetClassRef = doc(db, 'classes', targetClassId);
-  const userRef = doc(db, 'users', uid);
+  const sourceClassRef = doc(db, 'classes', validSourceClassId);
+  const targetClassRef = doc(db, 'classes', validTargetClassId);
+  const userRef = doc(db, 'users', validUid);
 
   const sourceMemberRef = doc(
     db,
     'classes',
-    sourceClassId,
+    validSourceClassId,
     'members',
-    uid
+    validUid
   );
 
   const targetMemberRef = doc(
     db,
     'classes',
-    targetClassId,
+    validTargetClassId,
     'members',
-    uid
+    validUid
   );
 
   await runTransaction(db, async (transaction) => {
@@ -216,10 +216,7 @@ export async function moveMemberToClass(
       transaction.get(targetMemberRef),
     ]);
 
-    if (
-      !sourceClassSnapshot.exists() ||
-      !targetClassSnapshot.exists()
-    ) {
+    if (!sourceClassSnapshot.exists() || !targetClassSnapshot.exists()) {
       throw new Error('Kelas asal atau tujuan tidak ditemukan.');
     }
 
@@ -239,11 +236,27 @@ export async function moveMemberToClass(
       throw new Error('Praktikan sudah terdaftar di kelas tujuan.');
     }
 
+    // Pastikan perpindahan hanya terjadi di laboratorium yang sama.
+    const sourceLabId = sourceClassSnapshot.data().labId;
+    const targetLabId = targetClassSnapshot.data().labId;
+
+    if (
+      typeof sourceLabId !== 'string' ||
+      !sourceLabId.trim() ||
+      typeof targetLabId !== 'string' ||
+      !targetLabId.trim() ||
+      sourceLabId.trim() !== targetLabId.trim()
+    ) {
+      throw new Error(
+        'Praktikan hanya dapat dipindahkan ke kelas dalam laboratorium yang sama.'
+      );
+    }
+
     const userData = userSnapshot.data();
 
     // Menambahkan ke kelas tujuan.
     transaction.set(targetMemberRef, {
-      uid,
+      uid: validUid,
       nama: userData.nama,
       nim: userData.nim ?? null,
       joinedAt: serverTimestamp(),
