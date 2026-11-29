@@ -47,12 +47,6 @@ example
 *service-account*.json
 *firebase-adminsdk*.json
 
-# Firebase Emulator
+# Firebase CLI local files
 .firebase/
 *-debug.log
-
-# Firebase Cloud Functions
-functions/lib/
-functions/.env
-functions/.env.*
-functions/.secret.local

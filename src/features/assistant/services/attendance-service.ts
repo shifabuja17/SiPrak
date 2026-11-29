@@ -38,6 +38,15 @@ interface TimestampLike {
   toDate: () => Date;
 }
 
+const WAIVABLE_FINE_STATUSES = [
+  'belum_dibayar',
+  'unpaid',
+  'failed',
+  'gagal',
+  'expired',
+  'kedaluwarsa',
+];
+
 function isTimestamp(value: unknown): value is TimestampLike {
   return (
     typeof value === 'object' &&
@@ -72,6 +81,10 @@ function formatAttendanceTime(value: unknown): string | null {
     }) + ' WIB'
   );
 }
+
+// ==========================================
+// REAL-TIME REKAP PRESENSI
+// ==========================================
 
 // Menggabungkan peserta kelas dengan data presensi.
 export function subscribeSessionAttendance(
@@ -164,7 +177,22 @@ export function subscribeSessionAttendance(
   };
 }
 
-// Mengoreksi presensi dan membuat audit trail.
+// ==========================================
+// KOREKSI PRESENSI DAN AUDIT TRAIL
+// ==========================================
+
+/**
+ * Mengoreksi presensi dan membuat audit trail.
+ *
+ * Jika status dikoreksi menjadi tidak_hadir:
+ * - Denda belum_dibayar dapat dibebaskan.
+ * - Denda failed/gagal/expired/kedaluwarsa dapat dibebaskan.
+ * - Denda pending tidak diubah.
+ * - Denda success/paid/lunas tidak diubah.
+ *
+ * Pembebasan denda dan koreksi presensi dilakukan
+ * dalam satu transaksi Firestore.
+ */
 export async function correctSessionAttendance({
   sessionId,
   uid,
@@ -207,6 +235,12 @@ export async function correctSessionAttendance({
     normalizedUid,
   );
 
+  const fineRef = doc(
+    db,
+    'fines',
+    `${normalizedSessionId}_${normalizedUid}`,
+  );
+
   const auditRef = doc(
     collection(
       db,
@@ -219,12 +253,25 @@ export async function correctSessionAttendance({
   );
 
   await runTransaction(db, async (transaction) => {
+    // --------------------------------------
+    // MEMBACA DATA SEBELUM WRITE
+    // --------------------------------------
+
     const attendanceSnapshot = await transaction.get(attendanceRef);
+
+    // Denda hanya perlu dibaca ketika target koreksi tidak hadir.
+    const fineSnapshot =
+      targetStatus === 'tidak_hadir'
+        ? await transaction.get(fineRef)
+        : null;
 
     let previousStatus: CorrectableAttendanceStatus;
 
+    // --------------------------------------
+    // KOREKSI DOKUMEN PRESENSI
+    // --------------------------------------
+
     if (attendanceSnapshot.exists()) {
-      // Dokumen presensi sudah ada.
       const currentData = attendanceSnapshot.data();
 
       previousStatus =
@@ -236,8 +283,6 @@ export async function correctSessionAttendance({
         throw new Error('Status presensi sudah sesuai.');
       }
 
-      // Hanya mengubah field koreksi.
-      // Field lokasi dan data presensi lama tetap dipertahankan.
       transaction.update(attendanceRef, {
         status: targetStatus,
         correctedAt: serverTimestamp(),
@@ -254,7 +299,6 @@ export async function correctSessionAttendance({
         );
       }
 
-      // Membuat dokumen pada path attendance/{uid} yang sama.
       // Tidak membuat koordinat, jarak, atau waktu presensi palsu.
       transaction.set(attendanceRef, {
         uid: normalizedUid,
@@ -266,7 +310,44 @@ export async function correctSessionAttendance({
       });
     }
 
-    // Audit trail dibuat dalam transaksi yang sama.
+    // --------------------------------------
+    // PEMBEBASAN DENDA
+    // --------------------------------------
+
+    if (
+      targetStatus === 'tidak_hadir' &&
+      fineSnapshot?.exists()
+    ) {
+      const fine = fineSnapshot.data();
+
+      // Pastikan denda memang milik sesi dan Praktikan ini.
+      if (
+        fine.userId !== normalizedUid ||
+        fine.sessionId !== normalizedSessionId ||
+        fine.attendanceId !== normalizedUid
+      ) {
+        throw new Error(
+          'Data denda tidak konsisten dengan presensi. Pembebasan dibatalkan.',
+        );
+      }
+
+      const currentFineStatus =
+        typeof fine.status === 'string'
+          ? fine.status.trim().toLowerCase()
+          : '';
+
+      if (WAIVABLE_FINE_STATUSES.includes(currentFineStatus)) {
+        transaction.update(fineRef, {
+          status: 'dibebaskan',
+          waiverReason: 'presensi_dikoreksi_tidak_hadir',
+          waivedBy: normalizedCorrectedBy,
+          waivedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      // Status pending dan status lunas sengaja tidak diubah.
+    }
     transaction.set(auditRef, {
       previousStatus,
       newStatus: targetStatus,

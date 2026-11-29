@@ -2,8 +2,8 @@ import {
   doc,
   getDoc,
   onSnapshot,
+  runTransaction,
   serverTimestamp,
-  setDoc,
   type DocumentData,
   type DocumentReference,
   type Unsubscribe,
@@ -171,7 +171,7 @@ async function resolveAttendanceWriteError(
     }
 
     return new Error(
-      'Presensi ditolak oleh aturan keamanan. Pastikan kamu berada di dalam radius lokasi sesi, grace period sudah dikonfigurasi, dan sesi masih dibuka.',
+      'Presensi ditolak oleh aturan keamanan. Pastikan kamu berada di dalam radius lokasi sesi, grace period dan nominal denda sudah dikonfigurasi, serta sesi masih dibuka.',
     );
   } catch (checkError) {
     const checkCode = (checkError as { code?: string })?.code;
@@ -354,6 +354,9 @@ export function subscribeMyAttendanceMap(
  * waktu presensi > openedAt + gracePeriodMenit
  *
  * Presensi tepat pada batas grace period tetap dianggap tepat waktu.
+ *
+ * Nilai ini hanya kandidat dari jam perangkat.
+ * Keputusan akhir divalidasi Firestore Rules menggunakan request.time.
  */
 function calculateLateStatus(
   attendanceTime: Date,
@@ -380,7 +383,10 @@ function calculateLateStatus(
  * uid, nama, waktu, labId, latitude, longitude, jarak.
  *
  * Tambahan Sprint 4:
- * isLate dan gracePeriodMenit.
+ * isLate, gracePeriodMenit.
+ *
+ * Jika terlambat, dokumen denda dibuat dalam transaksi
+ * yang sama dengan dokumen presensi.
  */
 export async function submitPraktikanAttendance({
   sessionId,
@@ -480,8 +486,7 @@ export async function submitPraktikanAttendance({
   // openSession() pada session-service.ts menyimpan
   // openedAt menggunakan serverTimestamp().
   //
-  // startedAt menjadi fallback apabila digunakan
-  // oleh dokumen sesi versi sebelumnya.
+  // startedAt menjadi fallback untuk dokumen sesi lama.
 
   const sessionStartedAt =
     toDateOrNull(sessionData.openedAt) ??
@@ -562,12 +567,11 @@ export async function submitPraktikanAttendance({
   }
 
   // ----------------------------------------
-  // FR-17: HITUNG KETERLAMBATAN
+  // FR-17: KANDIDAT KETERLAMBATAN
   // ----------------------------------------
 
-  // Waktu lokal dicatat untuk menghitung status.
-  // Field waktu di Firestore tetap menggunakan serverTimestamp()
-  // agar mengikuti waktu server seperti implementasi Sprint 3.
+  // Jam perangkat hanya digunakan sebagai perkiraan awal.
+  // Keputusan akhir diperiksa ulang oleh Firestore Rules.
 
   const attendanceTime = new Date();
 
@@ -578,32 +582,216 @@ export async function submitPraktikanAttendance({
   );
 
   // ----------------------------------------
-  // MENYIMPAN PRESENSI
+  // REFERENSI DENDA
+  // ----------------------------------------
+
+  const fineId = `${trimmedSessionId}_${trimmedUid}`;
+
+  const fineRef = doc(
+    db,
+    'fines',
+    fineId,
+  );
+
+  const labRef = doc(
+    db,
+    'laboratories',
+    labId,
+  );
+
+  // Digunakan untuk memberikan pesan error yang tepat jika
+  // waktu server menetapkan terlambat tetapi nominal tidak valid.
+  let missingFineConfiguration = false;
+
+  // ----------------------------------------
+  // FUNGSI TRANSAKSI PRESENSI
+  // ----------------------------------------
+
+  const writeAttendanceAttempt = async (
+    candidateIsLate: boolean,
+  ): Promise<void> => {
+    await runTransaction(db, async (transaction) => {
+      // Semua data harus dibaca sebelum transaksi mulai menulis.
+      const [
+        latestSession,
+        latestAttendance,
+        latestLab,
+      ] = await Promise.all([
+        transaction.get(sessionRef),
+        transaction.get(attendanceRef),
+        transaction.get(labRef),
+      ]);
+
+      if (!latestSession.exists()) {
+        throw new Error('Sesi praktikum tidak ditemukan.');
+      }
+
+      if (latestAttendance.exists()) {
+        throw new Error(
+          'Kamu sudah melakukan presensi pada sesi ini.',
+        );
+      }
+
+      if (!latestLab.exists()) {
+        throw new Error(
+          'Data laboratorium tidak ditemukan.',
+        );
+      }
+
+      const latestSessionData = latestSession.data();
+      const latestLabData = latestLab.data();
+
+      validateSessionOpenForAttendance(
+        latestSessionData.status,
+      );
+
+      if (latestSessionData.labId !== labId) {
+        throw new Error(
+          'Lokasi sesi berubah. Silakan muat ulang halaman presensi.',
+        );
+      }
+
+      // Pastikan konfigurasi yang dipakai masih sesuai.
+      const latestGracePeriod =
+        latestLabData.gracePeriodMenit;
+
+      if (
+        !Number.isInteger(latestGracePeriod) ||
+        latestGracePeriod < 0 ||
+        latestGracePeriod !== gracePeriodMenit
+      ) {
+        throw new Error(
+          'Konfigurasi grace period berubah. Silakan muat ulang halaman presensi.',
+        );
+      }
+
+      // ------------------------------------
+      // VALIDASI NOMINAL DENDA TERBARU
+      // ------------------------------------
+
+      const latestNominalDenda =
+        latestLabData.nominalDenda;
+
+      const validNominalDenda =
+        typeof latestNominalDenda === 'number' &&
+        Number.isSafeInteger(latestNominalDenda) &&
+        latestNominalDenda > 0;
+
+      // Jika kandidat terlambat tetapi nominal belum valid,
+      // jangan membuat denda Rp0.
+      //
+      // Firestore Rules akan menolak transaksi ini apabila
+      // waktu server memang menetapkan Praktikan terlambat.
+      // Jika ternyata masih tepat waktu, percobaan ulang
+      // dengan isLate=false tetap dapat berhasil.
+
+      if (candidateIsLate && !validNominalDenda) {
+        missingFineConfiguration = true;
+      }
+
+      // ------------------------------------
+      // MEMBUAT DOKUMEN PRESENSI
+      // ------------------------------------
+
+      transaction.set(attendanceRef, {
+        uid: trimmedUid,
+        nama: trimmedNama,
+        waktu: serverTimestamp(),
+        labId,
+        latitude: location.latitude,
+        longitude: location.longitude,
+        jarak: Math.round(check.distance * 10) / 10,
+        isLate: candidateIsLate,
+        gracePeriodMenit,
+      });
+
+      // ------------------------------------
+      // MEMBUAT DENDA JIKA TERLAMBAT
+      // ------------------------------------
+
+      if (candidateIsLate && validNominalDenda) {
+        transaction.set(fineRef, {
+          // ID dokumen presensi.
+          attendanceId: trimmedUid,
+
+          // Identitas Praktikan.
+          userId: trimmedUid,
+
+          // Identitas sesi dan laboratorium.
+          sessionId: trimmedSessionId,
+          labId,
+
+          // Nominal sesuai konfigurasi laboratorium.
+          nominal: latestNominalDenda,
+
+          // Status awal denda.
+          status: 'belum_dibayar',
+
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  };
+
+  // ----------------------------------------
+  // PERCobaan PENYIMPANAN
   // ----------------------------------------
 
   try {
-    await setDoc(attendanceRef, {
-      // Data lama Sprint 3: jangan dihapus.
-      uid: trimmedUid,
-      nama: trimmedNama,
-      waktu: serverTimestamp(),
-      labId,
-      latitude: location.latitude,
-      longitude: location.longitude,
-      jarak: Math.round(check.distance * 10) / 10,
+    await writeAttendanceAttempt(isLate);
+  } catch (firstError) {
+    const firstCode = (firstError as { code?: string })?.code;
 
-      // Tambahan Sprint 4 - FR-17.
-      isLate,
-      gracePeriodMenit,
-    });
-  } catch (err) {
-    throw await resolveAttendanceWriteError(
-      err,
-      sessionRef,
-      attendanceRef,
-    );
+    if (
+      firstCode !== 'permission-denied' &&
+      firstCode !== 'firestore/permission-denied'
+    ) {
+      throw await resolveAttendanceWriteError(
+        firstError,
+        sessionRef,
+        attendanceRef,
+      );
+    }
+
+    // Kandidat pertama mungkin berbeda dari waktu server.
+    // Coba sekali lagi dengan nilai kebalikannya.
+    try {
+      await writeAttendanceAttempt(!isLate);
+    } catch (retryError) {
+      const retryCode = (retryError as { code?: string })?.code;
+
+      if (
+        retryCode !== 'permission-denied' &&
+        retryCode !== 'firestore/permission-denied'
+      ) {
+        throw await resolveAttendanceWriteError(
+          retryError,
+          sessionRef,
+          attendanceRef,
+        );
+      }
+
+      const resolvedError = await resolveAttendanceWriteError(
+        retryError,
+        sessionRef,
+        attendanceRef,
+      );
+
+      if (
+        missingFineConfiguration &&
+        resolvedError.message.startsWith(
+          'Presensi ditolak oleh aturan keamanan.',
+        )
+      ) {
+        throw new Error(
+          'Presensi tidak dapat disimpan karena nominal denda laboratorium belum dikonfigurasi dengan benar. Hubungi Aslab.',
+        );
+      }
+
+      throw resolvedError;
+    }
   }
-
   return {
     lab,
     check,

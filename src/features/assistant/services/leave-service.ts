@@ -1,3 +1,4 @@
+
 import {
   collection,
   doc,
@@ -17,6 +18,10 @@ import type {
   LeaveAiAnalysisStatus,
   LeaveAiSentiment,
 } from '@/features/praktikan/types';
+
+// ==========================================
+// TIPE DATA
+// ==========================================
 
 export type LeaveRequestStatus =
   | 'menunggu'
@@ -60,6 +65,31 @@ const VALID_ANALYSIS_STATUSES = new Set<LeaveAiAnalysisStatus>([
   'tidak_tersedia',
 ]);
 
+// Status denda yang dapat dibebaskan
+const WAIVABLE_FINE_STATUSES = [
+  'belum_dibayar',
+  'unpaid',
+  'failed',
+  'gagal',
+  'expired',
+  'kedaluwarsa',
+];
+
+// Status yang dilindungi dan tidak boleh diubah
+const PROTECTED_FINE_STATUSES = [
+  'pending',
+  'menunggu',
+  'success',
+  'paid',
+  'lunas',
+  'dibebaskan',
+  'waived',
+];
+
+// ==========================================
+// HELPER PARSING
+// ==========================================
+
 function convertTimestamp(value: unknown): Date | null {
   if (value instanceof Date) {
     return value;
@@ -83,7 +113,9 @@ function readString(value: unknown): string | null {
     : null;
 }
 
-function parseLeaveRequestStatus(value: unknown): LeaveRequestStatus {
+function parseLeaveRequestStatus(
+  value: unknown,
+): LeaveRequestStatus {
   if (
     typeof value === 'string' &&
     VALID_STATUSES.has(value as LeaveRequestStatus)
@@ -94,7 +126,9 @@ function parseLeaveRequestStatus(value: unknown): LeaveRequestStatus {
   throw new Error('Status pengajuan izin tidak valid.');
 }
 
-function parseSentiment(value: unknown): LeaveAiSentiment | null {
+function parseSentiment(
+  value: unknown,
+): LeaveAiSentiment | null {
   if (
     typeof value === 'string' &&
     VALID_SENTIMENTS.has(value as LeaveAiSentiment)
@@ -105,7 +139,9 @@ function parseSentiment(value: unknown): LeaveAiSentiment | null {
   return null;
 }
 
-function parseAnalysisStatus(value: unknown): LeaveAiAnalysisStatus | null {
+function parseAnalysisStatus(
+  value: unknown,
+): LeaveAiAnalysisStatus | null {
   if (
     typeof value === 'string' &&
     VALID_ANALYSIS_STATUSES.has(value as LeaveAiAnalysisStatus)
@@ -137,11 +173,15 @@ function mapLeaveRequest(
   };
 }
 
+// ==========================================
+// REAL-TIME SEMUA PENGAJUAN IZIN
+// ==========================================
+
 // Mengambil daftar pengajuan izin secara real-time.
 export function subscribeLeaveRequests(
   onData: (requests: LeaveRequestRecord[]) => void,
   onError?: (error: Error) => void,
-) {
+): Unsubscribe {
   const requestsQuery = query(
     collection(db, 'leaveRequests'),
     orderBy('createdAt', 'desc'),
@@ -173,6 +213,10 @@ export function subscribeLeaveRequests(
     },
   );
 }
+
+// ==========================================
+// REAL-TIME PENGAJUAN IZIN BERDASARKAN SESI
+// ==========================================
 
 // Mengambil pengajuan izin hanya dari sesi yang boleh diakses Asprak.
 export function subscribeLeaveRequestsBySessionIds(
@@ -268,8 +312,32 @@ export function subscribeLeaveRequestsBySessionIds(
   };
 }
 
-// Menerima atau menolak pengajuan izin.
+// ==========================================
+// REVIEW PENGAJUAN IZIN DAN PEMBEBASAN DENDA
+// ==========================================
 
+/**
+ * Menerima atau menolak pengajuan izin.
+ *
+ * Jika diterima:
+ * 1. Memastikan presensi belum tercatat, atau presensi yang ada
+ *    merupakan presensi terlambat.
+ * 2. Memperbarui status pengajuan izin.
+ * 3. Memeriksa denda yang terkait dengan sesi dan Praktikan.
+ * 4. Membebaskan denda jika statusnya memenuhi syarat.
+ *
+ * Semua perubahan Firestore dilakukan dalam satu transaksi.
+ *
+ * Status denda yang dapat dibebaskan:
+ * - belum_dibayar
+ * - unpaid
+ * - failed
+ * - gagal
+ * - expired
+ * - kedaluwarsa
+ *
+ * Status pembayaran yang dilindungi dan tidak diubah
+ */
 export async function reviewLeaveRequest(
   requestId: string,
   status: 'diterima' | 'ditolak',
@@ -282,10 +350,17 @@ export async function reviewLeaveRequest(
     throw new Error('Data pemeriksaan izin tidak lengkap.');
   }
 
-  const requestRef = doc(db, 'leaveRequests', trimmedRequestId);
+  const requestRef = doc(
+    db,
+    'leaveRequests',
+    trimmedRequestId,
+  );
 
   const target = await runTransaction(db, async (transaction) => {
-    // Membaca pengajuan izin.
+    // --------------------------------------
+    // MEMBACA PENGAJUAN IZIN
+    // --------------------------------------
+
     const requestSnapshot = await transaction.get(requestRef);
 
     if (!requestSnapshot.exists()) {
@@ -303,11 +378,14 @@ export async function reviewLeaveRequest(
 
     if (!uid || !sessionId) {
       throw new Error(
-        'Identitas praktikan atau sesi pada pengajuan izin tidak valid.',
+        'Identitas Praktikan atau sesi pada pengajuan izin tidak valid.',
       );
     }
 
-    // Membaca dokumen presensi dalam transaksi yang sama.
+    // --------------------------------------
+    // REFERENSI PRESENSI DAN DENDA
+    // --------------------------------------
+
     const attendanceRef = doc(
       db,
       'sessions',
@@ -316,21 +394,105 @@ export async function reviewLeaveRequest(
       uid,
     );
 
-    const attendanceSnapshot = await transaction.get(attendanceRef);
+    const fineRef = doc(
+      db,
+      'fines',
+      `${sessionId}_${uid}`,
+    );
 
-    // Izin hanya boleh diterima jika Praktikan belum presensi.
+    // --------------------------------------
+    // MEMBACA DOKUMEN TERKAIT
+    // --------------------------------------
+
+    const attendanceSnapshot = await transaction.get(
+      attendanceRef,
+    );
+
+    // Denda hanya perlu diperiksa ketika izin diterima.
+    const fineSnapshot =
+      status === 'diterima'
+        ? await transaction.get(fineRef)
+        : null;
+
+    // --------------------------------------
+    // VALIDASI PENERIMAAN IZIN
+    // --------------------------------------
+
+    // Izin boleh diterima jika:
+    // 1. Praktikan belum memiliki presensi; atau
+    // 2. Presensi yang sudah ada merupakan presensi terlambat.
+    //
+    // Presensi tepat waktu atau hasil koreksi manual tidak
+    // dapat digunakan untuk memenuhi kondisi ini.
     if (status === 'diterima' && attendanceSnapshot.exists()) {
-      throw new Error(
-        'Pengajuan izin tidak dapat diterima karena presensi Praktikan pada sesi ini sudah tercatat.',
-      );
+      const attendanceData = attendanceSnapshot.data();
+
+      if (
+        attendanceData.uid !== uid ||
+        attendanceData.isLate !== true
+      ) {
+        throw new Error(
+          'Pengajuan izin tidak dapat diterima karena presensi yang sudah tercatat bukan presensi terlambat.',
+        );
+      }
     }
 
-    // Menyimpan keputusan Asprak.
+    // --------------------------------------
+    // MENYIMPAN KEPUTUSAN ASISTEN
+    // --------------------------------------
+
     transaction.update(requestRef, {
       status,
       reviewedBy: trimmedReviewedBy,
       reviewedAt: serverTimestamp(),
     });
+
+    // --------------------------------------
+    // PEMBEBASAN DENDA
+    // --------------------------------------
+
+    if (
+      status === 'diterima' &&
+      fineSnapshot?.exists()
+    ) {
+      const fine = fineSnapshot.data();
+
+      // Pastikan dokumen denda terkait dengan pengajuan ini.
+      if (
+        fine.userId !== uid ||
+        fine.sessionId !== sessionId ||
+        fine.attendanceId !== uid
+      ) {
+        throw new Error(
+          'Data denda tidak konsisten dengan pengajuan izin. Pembebasan dibatalkan.',
+        );
+      }
+
+      const currentFineStatus =
+        typeof fine.status === 'string'
+          ? fine.status.trim().toLowerCase()
+          : '';
+
+      if (WAIVABLE_FINE_STATUSES.includes(currentFineStatus)) {
+        transaction.update(fineRef, {
+          status: 'dibebaskan',
+          leaveRequestId: trimmedRequestId,
+          waiverReason: 'izin_diterima',
+          waivedBy: trimmedReviewedBy,
+          waivedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (
+        !PROTECTED_FINE_STATUSES.includes(currentFineStatus)
+      ) {
+        // Status yang tidak dikenal tidak boleh dilewati begitu saja.
+        throw new Error(
+          `Status denda "${currentFineStatus || 'tidak diketahui'}" tidak dikenali. Pembebasan izin dibatalkan.`,
+        );
+      }
+
+      // Status pembayaran yang dilindungi tidak diubah.
+    }
 
     return {
       uid,
@@ -338,8 +500,11 @@ export async function reviewLeaveRequest(
     };
   });
 
-  // Keputusan sudah tersimpan.
-  // Kegagalan notifikasi tidak membatalkan perubahan Firestore.
+  // ----------------------------------------
+  // NOTIFIKASI KE PRAKTIKAN
+  // ----------------------------------------
+  // Keputusan Firestore sudah tersimpan.
+  // Kegagalan notifikasi tidak membatalkan transaksi.
   return notifyLeaveDecision({
     uid: target.uid,
     sessionId: target.sessionId,

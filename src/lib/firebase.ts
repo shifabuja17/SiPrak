@@ -4,13 +4,9 @@ import {
   initializeAuth,
   getAuth,
   getReactNativePersistence,
-  connectAuthEmulator,
 } from 'firebase/auth';
 
-import {
-  getFirestore,
-  connectFirestoreEmulator,
-} from 'firebase/firestore';
+import { getFirestore } from 'firebase/firestore';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -28,18 +24,6 @@ const firebaseConfig = {
   messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
 };
-
-// ==========================================
-// FIREBASE EMULATOR CONFIGURATION
-// ==========================================
-
-const USE_FIREBASE_EMULATOR =
-  process.env.EXPO_PUBLIC_USE_FIREBASE_EMULATOR === 'true';
-
-// Browser berjalan di PC yang sama dengan Emulator.
-// Android/iOS menggunakan IP lokal PC.
-const FIREBASE_EMULATOR_HOST =
-  Platform.OS === 'web' ? '127.0.0.1' : '192.168.0.188';
 
 // ==========================================
 // INITIALIZE FIREBASE APP
@@ -75,34 +59,8 @@ function createFirebaseAuth() {
 
 export const auth = createFirebaseAuth();
 
-// Hubungkan Authentication ke Emulator.
-if (USE_FIREBASE_EMULATOR) {
-  connectAuthEmulator(
-    auth,
-    `http://${FIREBASE_EMULATOR_HOST}:9099`,
-    { disableWarnings: true },
-  );
-
-  console.log(
-    `[Firebase] Authentication Emulator: ${FIREBASE_EMULATOR_HOST}:9099`,
-  );
-}
-
 // ==========================================
 // FIRESTORE DATABASE
 // ==========================================
 
 export const db = getFirestore(app);
-
-// Hubungkan Firestore ke Emulator.
-if (USE_FIREBASE_EMULATOR) {
-  connectFirestoreEmulator(
-    db,
-    FIREBASE_EMULATOR_HOST,
-    8080,
-  );
-
-  console.log(
-    `[Firebase] Firestore Emulator: ${FIREBASE_EMULATOR_HOST}:8080`,
-  );
-}
