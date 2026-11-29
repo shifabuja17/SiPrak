@@ -87,6 +87,22 @@ service cloud.firestore {
       ).data;
     }
 
+    // Mengambil path dokumen presensi Praktikan.
+    function attendanceDocPath(sessionId, uid) {
+      return /databases/$(database)/documents/sessions/$(sessionId)/attendance/$(uid);
+    }
+
+    // Mengambil path dokumen pengajuan izin Praktikan.
+    function leaveRequestDocPath(sessionId, uid) {
+      return /databases/$(database)/documents/leaveRequests/$(sessionId + '_' + uid);
+    }
+
+    // Memeriksa apakah izin Praktikan untuk sesi tertentu sudah diterima.
+    function hasApprovedLeave(sessionId, uid) {
+      return exists(leaveRequestDocPath(sessionId, uid))
+        && get(leaveRequestDocPath(sessionId, uid)).data.status == 'diterima';
+    }
+
     function labDoc(labId) {
       return get(
         /databases/$(database)/documents/laboratories/$(labId)
@@ -257,6 +273,7 @@ service cloud.firestore {
           // Presensi normal oleh Praktikan.
           isOwner(uid)
           && sessionDoc(sessionId).status == 'dibuka'
+          && !hasApprovedLeave(sessionId, uid)
           && request.resource.data.keys().hasOnly([
             'uid',
             'nama',
@@ -320,6 +337,7 @@ service cloud.firestore {
           // Pembuatan dokumen oleh Asisten
           // ketika mengoreksi peserta menjadi Hadir.
           canManageLab(sessionDoc(sessionId).get('labId', ''))
+          && !hasApprovedLeave(sessionId, uid)
             && request.resource.data.keys().hasOnly([
             'uid',
             'nama',
@@ -354,6 +372,7 @@ service cloud.firestore {
         allow update: if canManageLab(
           sessionDoc(sessionId).get('labId', '')
         )
+          && !hasApprovedLeave(sessionId, uid)
           // Hanya field koreksi yang boleh berubah.
           // Field lokasi dan data presensi lama tetap dipertahankan.
           && request.resource.data.diff(resource.data)
@@ -534,6 +553,12 @@ service cloud.firestore {
           'createdAt'
         ])
         && request.resource.data.sessionId is string
+        && !exists(
+          attendanceDocPath(
+            request.resource.data.sessionId,
+            request.auth.uid
+          )
+        )
         && request.resource.data.alasan is string
         && request.resource.data.alasan.size() >= 5
         && request.resource.data.alasan.size() <= 500
@@ -565,9 +590,12 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
 
       // Hanya Asisten yang boleh memutuskan pengajuan izin.
+      // Pengajuan hanya dapat diputuskan satu kali.
+      // Izin tidak dapat diterima jika presensi sudah tercatat.
       allow update: if canManageLab(
         sessionDoc(resource.data.sessionId).get('labId', '')
       )
+        && resource.data.status == 'menunggu'
         && request.resource.data.diff(resource.data)
           .affectedKeys()
           .hasOnly([
@@ -578,6 +606,15 @@ service cloud.firestore {
           ])
         && request.resource.data.status
           in ['diterima', 'ditolak']
+        && (
+          request.resource.data.status != 'diterima'
+          || !exists(
+            attendanceDocPath(
+              resource.data.sessionId,
+              resource.data.uid
+            )
+          )
+        )
         && request.resource.data.reviewedBy == request.auth.uid;
 
       allow delete: if false;
