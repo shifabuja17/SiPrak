@@ -18,7 +18,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AssistantHeader from '@/components/common/AssistantHeader';
 
 import { useAuth } from '@/context/AuthContext';
-import { isAssistantRole } from '@/types/user';
 
 import DateTimeField from '@/components/common/DateTimeField';
 import Dropdown from '@/components/common/Dropdown';
@@ -28,17 +27,20 @@ import {
   createClass,
   deleteClass,
   subscribeClasses,
+  subscribeClassesByLabIds,
   updateClass,
   type ClassInput,
   type PracticumClass,
 } from '@/features/assistant/services/class-service';
+import { subscribeLaboratories } from '@/features/assistant/services/laboratory-service';
 import {
-  subscribeLaboratories,
-  type LaboratoryLocation,
-} from '@/features/assistant/services/laboratory-service';
+  subscribeAsprakLabIds,
+  subscribeAsprakLaboratories,
+} from '@/features/assistant/services/lab-access-service';
 import {
   createSchedule,
   subscribeSchedules,
+  subscribeSchedulesByLabIds,
   updateSchedule,
   type PracticumSchedule,
 } from '@/features/assistant/services/schedule-service';
@@ -48,8 +50,7 @@ import { formatClock, parseScheduleTimeText } from '@/utils/session-time';
 import Svg, { Path } from 'react-native-svg';
 import { IconButton, IconButtonRow } from '@/components/common/IconButton';
 import { withNotificationNote } from '@/features/notifications/utils/dispatch-message';
-import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
-import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
+import { isAslabRole, isAsprakRole } from '@/types/user';
 
 // Form kosong untuk tambah kelas.
 const EMPTY_FORM: ClassInput = {
@@ -116,9 +117,16 @@ function PlusIcon() {
   );
 }
 
+interface ClassPageLaboratory {
+  id: string;
+  name: string;
+  radius: number;
+}
+
 export default function AssistantClassesScreen() {
   const bottomSpace = useTabBottomSpace(40);
   const { profile, loading: authLoading } = useAuth();
+  const canManageClasses = isAslabRole(profile?.role);
 
   const [classes, setClasses] = useState<PracticumClass[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,7 +139,7 @@ export default function AssistantClassesScreen() {
   const [form, setForm] = useState<ClassInput>(EMPTY_FORM);
   const [scheduleForm, setScheduleForm] = useState<ScheduleForm>(emptyScheduleForm);
   const [schedules, setSchedules] = useState<PracticumSchedule[]>([]);
-  const [laboratories, setLaboratories] = useState<LaboratoryLocation[]>([]);
+  const [laboratories, setLaboratories] = useState<ClassPageLaboratory[]>([]);
   const [editingClass, setEditingClass] =
     useState<PracticumClass | null>(null);
 
@@ -149,39 +157,217 @@ export default function AssistantClassesScreen() {
   useEffect(() => {
     if (authLoading) return;
 
-    if (!profile || !isAssistantRole(profile.role)) {
+    if (
+      !profile ||
+      (!isAsprakRole(profile.role) && !isAslabRole(profile.role))
+    ) {
       setClasses([]);
+      setSchedules([]);
+      setLaboratories([]);
       setLoading(false);
       return;
     }
 
+    let active = true;
+
+    let unsubscribeMemberships: (() => void) | undefined;
+    let unsubscribeClasses: (() => void) | undefined;
+    let unsubscribeSchedules: (() => void) | undefined;
+    let unsubscribeLabs: (() => void) | undefined;
+
+    let previousMembershipKey: string | null = null;
+
     setLoading(true);
     setError('');
+    setClasses([]);
+    setSchedules([]);
+    setLaboratories([]);
 
-    const unsubscribe = subscribeClasses(
-      (data) => {
-        setClasses(data);
-        setLoading(false);
-        setError('');
-      },
-      (firebaseError) => {
-        setError(firebaseError.message);
-        setLoading(false);
-      }
-    );
+    function stopDataListeners() {
+      unsubscribeClasses?.();
+      unsubscribeClasses = undefined;
 
-    // Jadwal tetap tiap kelas & 4 titik lab untuk pilihan lokasi.
-    const unsubscribeSchedules = subscribeSchedules(setSchedules, (firebaseError) =>
-      setError(firebaseError.message),
-    );
-    const unsubscribeLabs = subscribeLaboratories(setLaboratories, (firebaseError) =>
-      setError(firebaseError.message),
-    );
+      unsubscribeSchedules?.();
+      unsubscribeSchedules = undefined;
+
+      unsubscribeLabs?.();
+      unsubscribeLabs = undefined;
+    }
+
+    function handleClassError(firebaseError: Error) {
+      if (!active) return;
+
+      console.error('Gagal mengambil kelas:', firebaseError);
+      setError(firebaseError.message);
+      setLoading(false);
+    }
+
+    function handleScheduleError(firebaseError: Error) {
+      if (!active) return;
+
+      console.error('Gagal mengambil jadwal:', firebaseError);
+      setError(firebaseError.message);
+    }
+
+    // ======================================
+    // AKSES ASLAB: SELURUH DATA
+    // ======================================
+
+    if (isAslabRole(profile.role)) {
+      unsubscribeClasses = subscribeClasses(
+        (data) => {
+          if (!active) return;
+
+          setClasses(data);
+          setLoading(false);
+          setError('');
+        },
+        handleClassError,
+      );
+
+      unsubscribeSchedules = subscribeSchedules(
+        (data) => {
+          if (!active) return;
+          setSchedules(data);
+        },
+        handleScheduleError,
+      );
+
+      unsubscribeLabs = subscribeLaboratories(
+        (data) => {
+          if (!active) return;
+
+          setLaboratories(
+            data.map((lab) => ({
+              id: lab.id,
+              name: lab.name,
+              radius: lab.radius,
+            })),
+          );
+        },
+        (firebaseError) => {
+          if (!active) return;
+
+          console.error('Gagal mengambil laboratorium:', firebaseError);
+          setError(firebaseError.message);
+        },
+      );
+    }
+
+    // ======================================
+    // AKSES ASPRAK: BERDASARKAN MEMBERSHIP
+    // ======================================
+
+    else {
+      unsubscribeMemberships = subscribeAsprakLabIds(
+        profile.uid,
+        (labIds) => {
+          if (!active) return;
+
+          const normalizedLabIds = Array.from(
+            new Set(
+              labIds
+                .filter((id) => typeof id === 'string')
+                .map((id) => id.trim())
+                .filter((id) => id.length > 0),
+            ),
+          ).sort();
+
+          const membershipKey = normalizedLabIds.join('|');
+
+          if (membershipKey === previousMembershipKey) return;
+
+          previousMembershipKey = membershipKey;
+
+          stopDataListeners();
+
+          setClasses([]);
+          setSchedules([]);
+          setLaboratories([]);
+          setLoading(true);
+          setError('');
+
+          if (normalizedLabIds.length === 0) {
+            setLoading(false);
+            setError(
+              'Akun Asprak belum memiliki keanggotaan laboratorium yang aktif.',
+            );
+            return;
+          }
+
+          // Kelas hanya dari laboratorium yang diikuti Asprak.
+          unsubscribeClasses = subscribeClassesByLabIds(
+            normalizedLabIds,
+            (data) => {
+              if (!active) return;
+
+              setClasses(data);
+              setLoading(false);
+              setError('');
+            },
+            handleClassError,
+          );
+
+          // Jadwal hanya dari laboratorium yang diikuti Asprak.
+          unsubscribeSchedules = subscribeSchedulesByLabIds(
+            normalizedLabIds,
+            (data) => {
+              if (!active) return;
+              setSchedules(data);
+            },
+            handleScheduleError,
+          );
+
+          // Laboratorium hanya dari membership aktif.
+          unsubscribeLabs = subscribeAsprakLaboratories(
+            normalizedLabIds,
+            (data) => {
+              if (!active) return;
+
+              setLaboratories(
+                data.map((lab) => ({
+                  id: lab.id,
+                  name: lab.name,
+                  radius: lab.radius,
+                })),
+              );
+            },
+            (firebaseError) => {
+              if (!active) return;
+
+              console.error(
+                'Gagal mengambil laboratorium Asprak:',
+                firebaseError,
+              );
+
+              setError(firebaseError.message);
+            },
+          );
+        },
+        (firebaseError) => {
+          if (!active) return;
+
+          console.error(
+            'Gagal mengambil membership Asprak:',
+            firebaseError,
+          );
+
+          stopDataListeners();
+
+          setClasses([]);
+          setSchedules([]);
+          setLaboratories([]);
+          setLoading(false);
+          setError('Gagal memeriksa keanggotaan laboratorium.');
+        },
+      );
+    }
 
     return () => {
-      unsubscribe();
-      unsubscribeSchedules();
-      unsubscribeLabs();
+      active = false;
+
+      unsubscribeMemberships?.();
+      stopDataListeners();
     };
   }, [profile, authLoading]);
 
@@ -195,6 +381,8 @@ export default function AssistantClassesScreen() {
   // ==========================================
 
   function openCreateForm() {
+    if (!canManageClasses) return;
+
     setEditingClass(null);
     setForm(EMPTY_FORM);
     setScheduleForm(emptyScheduleForm());
@@ -208,6 +396,8 @@ export default function AssistantClassesScreen() {
   // ==========================================
 
   function openEditForm(item: PracticumClass) {
+    if (!canManageClasses) return;
+
     setEditingClass(item);
 
     setForm({
@@ -248,7 +438,10 @@ export default function AssistantClassesScreen() {
   // ==========================================
 
   async function handleSave() {
-    if (!profile) return;
+    if (!profile || !canManageClasses) {
+      setError('Hanya Aslab yang dapat menambah atau mengubah kelas dan jadwal.');
+      return;
+    }
 
     const lab = laboratories.find((item) => item.id === scheduleForm.labId);
     if (!lab) {
@@ -266,15 +459,16 @@ export default function AssistantClassesScreen() {
 
       let classId: string;
       if (editingClass) {
-        await updateClass(editingClass.id, form);
+        await updateClass(editingClass.id, form, lab.id);
         classId = editingClass.id;
       } else {
-        classId = await createClass(form, profile.uid);
+        classId = await createClass(form, profile.uid, lab.id);
       }
 
       // Jadwal tetap kelas disimpan bersamaan dengan data kelas.
       const scheduleInput = {
         classId,
+        labId: lab.id,
         practicumName: classLabel(form),
         classRoom: lab.name,
         scheduleTime: formatScheduleTime(scheduleForm),
@@ -309,6 +503,8 @@ export default function AssistantClassesScreen() {
   // ==========================================
 
   function handleDelete(item: PracticumClass) {
+    if (!canManageClasses) return;
+
     setDeleteError('');
     setDeleteTarget(item);
   }
@@ -325,7 +521,7 @@ export default function AssistantClassesScreen() {
   // ==========================================
 
   async function confirmDelete() {
-    if (!deleteTarget) return;
+    if (!canManageClasses || !deleteTarget) return;
 
     try {
       setDeleting(true);
@@ -377,7 +573,7 @@ export default function AssistantClassesScreen() {
     );
   }
 
-  if (!isAssistantRole(profile.role)) {
+  if (!isAsprakRole(profile.role) && !isAslabRole(profile.role)) {
     return (
       <SafeAreaView style={styles.centered} edges={['top']}>
         <Text style={styles.emptyTitle}>
@@ -385,7 +581,7 @@ export default function AssistantClassesScreen() {
         </Text>
 
         <Text style={styles.mutedText}>
-          Halaman ini hanya dapat diakses oleh Asisten.
+          Halaman ini hanya dapat diakses oleh Aslab dan Asisten.
         </Text>
       </SafeAreaView>
     );
@@ -419,7 +615,9 @@ export default function AssistantClassesScreen() {
             </Text>
 
             <Text style={styles.subtitle}>
-              Kelola kelas praktikum, jadwal, dan pesertanya.
+              {canManageClasses
+                ? 'Kelola kelas praktikum, jadwal, dan pesertanya.'
+                : 'Lihat kelas dan jadwal praktikum pada laboratorium yang menjadi tanggung jawabmu.'}
             </Text>
           </View>
 
@@ -439,24 +637,26 @@ export default function AssistantClassesScreen() {
             </View>
           ) : null}
 
-          {/* HEADER DAFTAR KELAS + TOMBOL TAMBAH (sama dengan Sesi & Presensi) */}
+          {/* HEADER DAFTAR KELAS */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>
               Daftar Kelas
             </Text>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Tambah kelas"
-              style={({ pressed }) => [
-                styles.addButton,
-                pressed && styles.pressed,
-              ]}
-              onPress={openCreateForm}
-            >
-              <PlusIcon />
-              <Text style={styles.addButtonText}>Tambah Kelas</Text>
-            </Pressable>
+            {canManageClasses ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tambah kelas"
+                style={({ pressed }) => [
+                  styles.addButton,
+                  pressed && styles.pressed,
+                ]}
+                onPress={openCreateForm}
+              >
+                <PlusIcon />
+                <Text style={styles.addButtonText}>Tambah Kelas</Text>
+              </Pressable>
+            ) : null}
           </View>
 
           {/* KONDISI LOADING */}
@@ -480,9 +680,10 @@ export default function AssistantClassesScreen() {
                 Belum Ada Kelas
               </Text>
 
-              <Text style={styles.emptyText}>
-                Tambahkan kelas praktikum pertama untuk mulai
-                mengelola peserta dan jadwal.
+              <Text style={styles.mutedText}>
+                {canManageClasses
+                  ? 'Tambahkan kelas praktikum pertama untuk mulai mengelola peserta dan jadwal.'
+                  : 'Belum ada kelas pada laboratorium yang menjadi tanggung jawabmu.'}
               </Text>
             </View>
 
@@ -513,25 +714,33 @@ export default function AssistantClassesScreen() {
                   </View>
                 ) : (
                   <Text style={styles.classMetaText}>
-                    Jadwal belum diatur. Tekan Edit untuk menentukan lab, hari, dan jam.
+                    {canManageClasses
+                      ? 'Jadwal belum diatur. Tekan Edit untuk menentukan lab, hari, dan jam.'
+                      : 'Jadwal kelas belum diatur.'}
                   </Text>
                 )}
 
-                {/* TOMBOL AKSI: pojok kanan bawah kartu */}
-                <IconButtonRow>
-                  <IconButton icon="edit" label="Edit kelas" onPress={() => openEditForm(item)} />
-                  <IconButton
-                    icon="people"
-                    label="Kelola peserta"
-                    tone="accent"
-                    onPress={() =>
-                      router.push({
-                        pathname: '/assistant/class-members/[classId]',
-                        params: { classId: item.id },
-                      })
-                    }
-                  />
-                </IconButtonRow>
+                {/* Hanya Aslab yang dapat mengubah kelas dan mengelola peserta. */}
+                {canManageClasses ? (
+                  <IconButtonRow>
+                    <IconButton
+                      icon="edit"
+                      label="Edit kelas"
+                      onPress={() => openEditForm(item)}
+                    />
+                    <IconButton
+                      icon="people"
+                      label="Kelola peserta"
+                      tone="accent"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/assistant/class-members/[classId]',
+                          params: { classId: item.id },
+                        })
+                      }
+                    />
+                  </IconButtonRow>
+                ) : null}
               </View>
             ))
           )}
@@ -872,7 +1081,7 @@ const styles = StyleSheet.create({
 
   // HALAMAN UTAMA
   safeArea: {
-    backgroundColor: PAGE_BG,
+    backgroundColor: '#FFFFFF',
     flex: 1,
   },
 
@@ -888,7 +1097,7 @@ const styles = StyleSheet.create({
 
   centered: {
     alignItems: 'center',
-    backgroundColor: PAGE_BG,
+    backgroundColor: '#FFFFFF',
     flex: 1,
     justifyContent: 'center',
     padding: 25,
@@ -1015,15 +1224,19 @@ const styles = StyleSheet.create({
 
   // KELAS KOSONG
   emptyCard: {
-    ...EMPTY_CARD,
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 20,
+    gap: 8,
+    borderColor: '#8E8E93',
+    borderWidth: 1,
   },
 
   emptyTitle: {
-    ...EMPTY_TITLE,
-  },
-
-  emptyText: {
-    ...EMPTY_TEXT,
+    fontFamily: FONT.extrabold,
+    color: '#111014',
+    fontSize: 16,
   },
 
   mutedText: {
@@ -1098,7 +1311,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   modalDeleteButton: {
-    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     borderColor: '#E00000',
     borderRadius: 10,
@@ -1121,12 +1333,9 @@ const styles = StyleSheet.create({
   },
 
   input: {
-    // Android mengukur lebar input dari placeholder; dikunci ke lebar wadah
-    // supaya placeholder panjang tidak membuat garis kanan terpotong.
-    width: '100%',
     fontFamily: FONT.regular,
     backgroundColor: '#FFFFFF',
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderRadius: 11,
     borderWidth: 1,
     color: '#111014',
@@ -1145,9 +1354,8 @@ const styles = StyleSheet.create({
   },
 
   cancelButton: {
-    backgroundColor: '#FFFFFF',
     alignItems: 'center',
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderRadius: 11,
     borderWidth: 1,
     flex: 1,
@@ -1226,7 +1434,7 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     padding: 13,
     gap: 5,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 
@@ -1262,7 +1470,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     flex: 1,
     paddingVertical: 14,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 

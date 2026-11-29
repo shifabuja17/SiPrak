@@ -46,3 +46,7 @@ example
 # Firebase service account key (akses penuh ke database, jangan di-commit)
 *service-account*.json
 *firebase-adminsdk*.json
+
+# Firebase CLI local files
+.firebase/
+*-debug.log

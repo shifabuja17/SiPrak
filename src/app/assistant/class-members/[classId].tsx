@@ -13,12 +13,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import AssistantHeader from '@/components/common/AssistantHeader';
 
 import { useAuth } from '@/context/AuthContext';
-import { isAssistantRole } from '@/types/user';
 
 import {
   addMember,
@@ -33,18 +32,26 @@ import {
 import PersonIcon from '@/components/common/person-icon';
 import { FONT } from '@/constants/fonts';
 import {
+  subscribeClassById,
   subscribeClasses,
   type PracticumClass,
 } from '@/features/assistant/services/class-service';
+
 import {
   subscribeSchedules,
   type PracticumSchedule,
 } from '@/features/assistant/services/schedule-service';
 import { classLabel } from '@/features/assistant/utils/class-label';
-import { MetaLine } from '@/features/praktikan/ui/praktikan-ui';
-import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
-import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
+import { isAslabRole } from '@/types/user';
 
+function InfoLine({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.infoLine}>
+      <Text style={styles.infoLabel}>{label}</Text>
+      <Text style={styles.infoValue}>{value}</Text>
+    </View>
+  );
+}
 
 export default function ClassMembersScreen() {
   const params = useLocalSearchParams<{
@@ -60,7 +67,6 @@ export default function ClassMembersScreen() {
   // DATA
   const [currentClass, setCurrentClass] =
     useState<PracticumClass | null>(null);
-  const insets = useSafeAreaInsets();
 
   const [classes, setClasses] =
     useState<PracticumClass[]>([]);
@@ -112,72 +118,142 @@ export default function ClassMembersScreen() {
   useEffect(() => {
     if (authLoading) return;
 
-    if (!profile || !isAssistantRole(profile.role) || !classId) {
+    if (!profile || !isAslabRole(profile.role) || !classId) {
       setClassLoading(false);
       setMemberLoading(false);
       setUserLoading(false);
       return;
     }
 
+    let active = true;
+    let unsubscribeClass: (() => void) | undefined;
+    let unsubscribeClasses: (() => void) | undefined;
+    let unsubscribeSchedules: (() => void) | undefined;
+    let unsubscribeMembers: (() => void) | undefined;
+    let unsubscribeUsers: (() => void) | undefined;
+    let detailListenersStarted = false;
+
     setClassLoading(true);
     setMemberLoading(true);
     setUserLoading(true);
     setPageError('');
+    setCurrentClass(null);
+    setClassSchedule(null);
+    setClasses([]);
+    setMembers([]);
+    setAvailableUsers([]);
 
-    const unsubscribeClasses = subscribeClasses(
+    function stopDetailListeners() {
+      unsubscribeMembers?.();
+      unsubscribeMembers = undefined;
+      unsubscribeUsers?.();
+      unsubscribeUsers = undefined;
+      detailListenersStarted = false;
+    }
+
+    function handleMemberError(error: Error) {
+      if (!active) return;
+      console.error('Gagal mengambil anggota kelas:', error);
+      setPageError(error.message);
+      setMemberLoading(false);
+    }
+
+    function handleUsersError(error: Error) {
+      if (!active) return;
+      console.error('Gagal mengambil daftar praktikan:', error);
+      setPageError(error.message);
+      setUserLoading(false);
+    }
+
+    // Aslab dapat membaca seluruh kelas dan jadwal sesuai Firestore Rules.
+    unsubscribeClasses = subscribeClasses(
       (data) => {
+        if (!active) return;
         setClasses(data);
+      },
+      (error) => {
+        if (!active) return;
+        console.error('Gagal mengambil daftar kelas:', error);
+        setPageError(error.message);
+      },
+    );
 
-        const selectedClass = data.find(
-          (item) => item.id === classId
+    unsubscribeSchedules = subscribeSchedules(
+      (data) => {
+        if (!active) return;
+        const selectedSchedule = data.find(
+          (item) => item.classId === classId,
+        );
+        setClassSchedule(selectedSchedule ?? null);
+      },
+      (error) => {
+        if (!active) return;
+        console.error('Gagal mengambil jadwal kelas:', error);
+        setPageError(error.message);
+      },
+    );
+
+    // Detail kelas dipantau langsung berdasarkan ID.
+    unsubscribeClass = subscribeClassById(
+      classId,
+      (classData) => {
+        if (!active) return;
+
+        setCurrentClass(classData);
+        setClassLoading(false);
+
+        if (!classData) {
+          stopDetailListeners();
+          setMembers([]);
+          setAvailableUsers([]);
+          setMemberLoading(false);
+          setUserLoading(false);
+          setPageError('Kelas tidak ditemukan.');
+          return;
+        }
+
+        setPageError('');
+        if (detailListenersStarted) return;
+        detailListenersStarted = true;
+
+        // Hanya Aslab yang dapat membaca dan mengelola anggota kelas.
+        unsubscribeMembers = subscribeClassMembers(
+          classId,
+          (data) => {
+            if (!active) return;
+            setMembers(data);
+            setMemberLoading(false);
+          },
+          handleMemberError,
         );
 
-        setCurrentClass(selectedClass ?? null);
+        unsubscribeUsers = subscribeAvailablePraktikan(
+          (data) => {
+            if (!active) return;
+            setAvailableUsers(data);
+            setUserLoading(false);
+          },
+          handleUsersError,
+        );
+      },
+      (error) => {
+        if (!active) return;
+        console.error('Gagal mengambil detail kelas:', error);
+        setCurrentClass(null);
         setClassLoading(false);
-      },
-      (err) => {
-        setPageError(err.message);
-        setClassLoading(false);
-      }
-    );
-
-    const unsubscribeMembers = subscribeClassMembers(
-      classId,
-      (data) => {
-        setMembers(data);
         setMemberLoading(false);
-      },
-      (err) => {
-        setPageError(err.message);
-        setMemberLoading(false);
-      }
-    );
-
-    const unsubscribeUsers = subscribeAvailablePraktikan(
-      (data) => {
-        setAvailableUsers(data);
         setUserLoading(false);
+        setPageError(error.message);
+        stopDetailListeners();
       },
-      (err) => {
-        setPageError(err.message);
-        setUserLoading(false);
-      }
-    );
-
-    const unsubscribeSchedules = subscribeSchedules(
-      (data) => {
-        setClassSchedule(data.find((item) => item.classId === classId) ?? null);
-      },
-      (err) => {
-        setPageError(err.message);
-      }
     );
 
     return () => {
-      unsubscribeSchedules();
-      unsubscribeClasses();
-      unsubscribeMembers();
-      unsubscribeUsers();
+      active = false;
+      unsubscribeClass?.();
+      unsubscribeClasses?.();
+      unsubscribeSchedules?.();
+      stopDetailListeners();
     };
   }, [profile, authLoading, classId]);
 
@@ -202,12 +278,13 @@ export default function ClassMembersScreen() {
     });
   }, [availableUsers, memberIds, search]);
 
-  // KELAS TUJUAN PINDAH PESERTA: hanya kelas lain dari praktikum yang sama
-  // (mis. Sistem Operasi E1 -> Sistem Operasi E2), bukan praktikum lain.
-  const samePracticum = (nama: string) =>
-    nama.trim().toLowerCase() === (currentClass?.nama ?? '').trim().toLowerCase();
+  // KELAS TUJUAN PINDAH PESERTA
+  // Peserta hanya boleh dipindahkan ke kelas pada laboratorium yang sama.
   const targetClasses = classes.filter(
-    (item) => item.id !== classId && samePracticum(item.nama)
+    (item) =>
+      item.id !== classId &&
+      Boolean(currentClass?.labId) &&
+      item.labId === currentClass?.labId,
   );
 
   const loading =
@@ -392,7 +469,7 @@ export default function ClassMembersScreen() {
     );
   }
 
-  if (!isAssistantRole(profile.role)) {
+  if (!isAslabRole(profile.role)) {
     return (
       <SafeAreaView style={styles.centered} edges={['top']}>
         <Text style={styles.emptyTitle}>
@@ -400,7 +477,7 @@ export default function ClassMembersScreen() {
         </Text>
 
         <Text style={styles.mutedText}>
-          Halaman ini hanya dapat diakses oleh Asisten.
+          Halaman ini hanya dapat diakses oleh Aslab.
         </Text>
       </SafeAreaView>
     );
@@ -410,7 +487,11 @@ export default function ClassMembersScreen() {
     return (
       <SafeAreaView style={styles.centered} edges={['top']}>
         <Text style={styles.emptyTitle}>
-          Kelas Tidak Ditemukan
+          {pageError ? 'Gagal Memuat Kelas' : 'Kelas Tidak Ditemukan'}
+        </Text>
+
+        <Text style={styles.mutedText}>
+          {pageError || 'Kelas yang dipilih tidak tersedia.'}
         </Text>
 
         <Pressable
@@ -460,13 +541,12 @@ export default function ClassMembersScreen() {
           {/* INFORMASI KELAS: baris per baris */}
           {currentClass ? (
             <View style={styles.infoList}>
-              <Text style={styles.practicumTitle}>{classLabel(currentClass)}</Text>
-              <MetaLine icon="time" color="#111014" textStyle={styles.infoMetaText}>
-                {classSchedule?.scheduleTime ?? 'Jadwal belum diatur'}
-              </MetaLine>
-              <MetaLine icon="place" color="#111014" textStyle={styles.infoMetaText}>
-                {classSchedule?.classRoom ?? 'Lab belum diatur'}
-              </MetaLine>
+              <InfoLine label="Praktikum" value={classLabel(currentClass)} />
+              <InfoLine
+                label="Hari dan Waktu"
+                value={classSchedule?.scheduleTime ?? 'Belum diatur'}
+              />
+              <InfoLine label="Lab" value={classSchedule?.classRoom ?? 'Belum diatur'} />
             </View>
           ) : null}
 
@@ -527,7 +607,7 @@ export default function ClassMembersScreen() {
                 Belum Ada Peserta
               </Text>
 
-              <Text style={styles.emptyText}>
+              <Text style={styles.mutedText}>
                 Tambahkan praktikan agar terdaftar sebagai
                 anggota kelas ini.
               </Text>
@@ -621,7 +701,7 @@ export default function ClassMembersScreen() {
           style={styles.modalKeyboard}
           behavior="padding"
         >
-          <View style={styles.sheetBackdrop}>
+          <View style={styles.modalBackdrop}>
 
             <Pressable
               style={StyleSheet.absoluteFill}
@@ -629,7 +709,7 @@ export default function ClassMembersScreen() {
               disabled={saving}
             />
 
-            <View style={[styles.sheetCard, { paddingBottom: Math.max(insets.bottom, 12) + 12 }]}>
+            <View style={styles.modalCard}>
 
               <View style={styles.modalHandle} />
 
@@ -679,7 +759,7 @@ export default function ClassMembersScreen() {
                       Praktikan Tidak Ditemukan
                     </Text>
 
-                    <Text style={styles.emptyText}>
+                    <Text style={styles.mutedText}>
                       Tidak ada praktikan yang tersedia
                       atau cocok dengan pencarian.
                     </Text>
@@ -746,7 +826,7 @@ export default function ClassMembersScreen() {
               {/* TOMBOL TAMBAH */}
               <View style={styles.modalActions}>
                 <Pressable
-                  style={[styles.cancelButton, styles.equalButton]}
+                  style={styles.cancelButton}
                   onPress={closeAddModal}
                   disabled={saving}
                 >
@@ -758,7 +838,6 @@ export default function ClassMembersScreen() {
                 <Pressable
                   style={[
                     styles.primaryButton,
-                    styles.equalButton,
                     (!selectedUid || saving) && styles.disabledButton,
                   ]}
                   onPress={handleAddMember}
@@ -790,7 +869,7 @@ export default function ClassMembersScreen() {
         onRequestClose={closeMoveModal}
         statusBarTranslucent
       >
-        <View style={styles.sheetBackdrop}>
+        <View style={styles.modalBackdrop}>
 
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -798,7 +877,7 @@ export default function ClassMembersScreen() {
             disabled={saving}
           />
 
-          <View style={[styles.sheetCard, { paddingBottom: Math.max(insets.bottom, 12) + 12 }]}>
+          <View style={styles.modalCard}>
 
             <View style={styles.modalHandle} />
 
@@ -822,9 +901,9 @@ export default function ClassMembersScreen() {
                     Belum Ada Kelas Tujuan
                   </Text>
 
-                  <Text style={styles.emptyText}>
-                    Peserta hanya bisa dipindahkan ke kelas lain dari{' '}
-                    {currentClass?.nama ?? 'praktikum yang sama'}.
+                  <Text style={styles.mutedText}>
+                    Buat kelas lain terlebih dahulu untuk
+                    memindahkan peserta.
                   </Text>
                 </View>
 
@@ -887,7 +966,7 @@ export default function ClassMembersScreen() {
             {/* TOMBOL PINDAH */}
             <View style={styles.modalActions}>
               <Pressable
-                style={[styles.cancelButton, styles.equalButton]}
+                style={styles.cancelButton}
                 onPress={closeMoveModal}
                 disabled={saving}
               >
@@ -899,7 +978,6 @@ export default function ClassMembersScreen() {
               <Pressable
                 style={[
                   styles.primaryButton,
-                  styles.equalButton,
                   (!selectedTargetClass || saving) && styles.disabledButton,
                 ]}
                 onPress={handleMoveMember}
@@ -926,11 +1004,11 @@ export default function ClassMembersScreen() {
       <Modal
         visible={removeTarget !== null}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={closeRemoveModal}
         statusBarTranslucent
       >
-        <View style={styles.sheetBackdrop}>
+        <View style={styles.confirmBackdrop}>
 
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -938,9 +1016,7 @@ export default function ClassMembersScreen() {
             disabled={removing}
           />
 
-          <View style={[styles.sheetCard, { paddingBottom: Math.max(insets.bottom, 12) + 12 }]}>
-            <View style={styles.modalHandle} />
-
+          <View style={styles.confirmCard}>
 
             <Text style={styles.confirmTitle}>
               Keluarkan Peserta?
@@ -1014,7 +1090,7 @@ const styles = StyleSheet.create({
 
   // HALAMAN UTAMA
   safeArea: {
-    backgroundColor: PAGE_BG,
+    backgroundColor: '#FFFFFF',
     flex: 1,
   },
 
@@ -1030,7 +1106,7 @@ const styles = StyleSheet.create({
 
   centered: {
     alignItems: 'center',
-    backgroundColor: PAGE_BG,
+    backgroundColor: '#FFFFFF',
     flex: 1,
     justifyContent: 'center',
     padding: 25,
@@ -1115,7 +1191,7 @@ const styles = StyleSheet.create({
   // KARTU PESERTA
   memberCard: {
     backgroundColor: '#FFFFFF',
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderRadius: 26,
     borderWidth: 1,
     gap: 15,
@@ -1135,7 +1211,7 @@ const styles = StyleSheet.create({
     height: 48,
     justifyContent: 'center',
     width: 48,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 
@@ -1157,6 +1233,11 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
 
+  memberDate: {
+    fontFamily: FONT.regular,
+    color: '#5F5F66',
+    fontSize: 11,
+  },
 
   // TOMBOL AKSI PESERTA
   memberActions: {
@@ -1167,7 +1248,7 @@ const styles = StyleSheet.create({
   moveButton: {
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderRadius: 10,
     borderWidth: 1,
     flex: 1,
@@ -1186,7 +1267,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     flex: 1,
     padding: 11,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 
@@ -1204,7 +1285,7 @@ const styles = StyleSheet.create({
     height: 44,
     justifyContent: 'center',
     width: 44,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 
@@ -1216,12 +1297,18 @@ const styles = StyleSheet.create({
 
   // KONDISI KOSONG
   emptyCard: {
-    ...EMPTY_CARD,
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 20,
+    gap: 9,
+    borderColor: '#8E8E93',
+    borderWidth: 1,
   },
 
   emptyIcon: {
     alignItems: 'center',
-    backgroundColor: '#F2F4F5',
+    backgroundColor: '#FFFFFF',
     borderRadius: 25,
     height: 50,
     justifyContent: 'center',
@@ -1236,11 +1323,9 @@ const styles = StyleSheet.create({
   },
 
   emptyTitle: {
-    ...EMPTY_TITLE,
-  },
-
-  emptyText: {
-    ...EMPTY_TEXT,
+    fontFamily: FONT.extrabold,
+    color: '#111014',
+    fontSize: 16,
   },
 
   mutedText: {
@@ -1269,22 +1354,21 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
 
-  practicumTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 20,
-    letterSpacing: -0.3,
-    lineHeight: 26,
-    marginBottom: 2,
-  },
-  infoMetaText: {
-    fontFamily: FONT.regular,
-    color: '#111014',
-    fontSize: 14,
-    lineHeight: 20,
-  },
   infoList: {
-    gap: 6,
+    gap: 10,
+  },
+  infoLine: {
+    gap: 2,
+  },
+  infoLabel: {
+    fontFamily: FONT.semibold,
+    color: '#5F5F66',
+    fontSize: 12,
+  },
+  infoValue: {
+    fontFamily: FONT.bold,
+    color: '#111014',
+    fontSize: 15,
   },
   addButton: {
     alignItems: 'center',
@@ -1311,27 +1395,22 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  sheetBackdrop: {
+  modalBackdrop: {
+    alignItems: 'center',
     backgroundColor: 'rgba(0,0,0,0.55)',
     flex: 1,
-    justifyContent: 'flex-end',
-  },
-  sheetCard: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    gap: 13,
-    maxHeight: '85%',
-    paddingHorizontal: 21,
-    paddingTop: 12,
-    width: '100%',
-  },
-  equalButton: {
-    // Batal & Pindahkan selalu sama lebar.
-    flex: 1,
-    minHeight: 48,
+    justifyContent: 'center',
+    padding: 20,
   },
 
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 23,
+    maxHeight: '85%',
+    padding: 21,
+    width: '100%',
+    gap: 13,
+  },
 
   modalHandle: {
     alignSelf: 'center',
@@ -1363,7 +1442,7 @@ const styles = StyleSheet.create({
   input: {
     fontFamily: FONT.regular,
     backgroundColor: '#FFFFFF',
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderRadius: 12,
     borderWidth: 1,
     color: '#111014',
@@ -1382,14 +1461,20 @@ const styles = StyleSheet.create({
   },
 
   modalEmpty: {
-    ...EMPTY_CARD,
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 20,
+    gap: 8,
+    borderColor: '#8E8E93',
+    borderWidth: 1,
   },
 
   // PILIHAN PESERTA DAN KELAS
   userOption: {
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderRadius: 20,
     borderWidth: 1,
     flexDirection: 'row',
@@ -1407,7 +1492,7 @@ const styles = StyleSheet.create({
   // RADIO BUTTON
   radio: {
     alignItems: 'center',
-    borderColor: BORDER_COLOR,
+    borderColor: '#999999',
     borderRadius: 11,
     borderWidth: 1.5,
     height: 22,
@@ -1440,7 +1525,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     padding: 13,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 
@@ -1461,7 +1546,23 @@ const styles = StyleSheet.create({
   // MODAL KONFIRMASI KELUARKAN PESERTA
   // ==========================================
 
+  confirmBackdrop: {
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+  },
 
+  confirmCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 23,
+    elevation: 10,
+    gap: 13,
+    maxWidth: 400,
+    padding: 23,
+    width: '100%',
+  },
 
   confirmTitle: {
     fontFamily: FONT.extrabold,
@@ -1481,7 +1582,7 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     gap: 5,
     padding: 13,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 
@@ -1517,7 +1618,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     paddingVertical: 14,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 

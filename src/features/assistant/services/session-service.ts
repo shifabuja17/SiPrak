@@ -11,7 +11,9 @@ import {
   runTransaction,
   serverTimestamp,
   updateDoc,
+  where,
   type DocumentData,
+  type Unsubscribe,
 } from 'firebase/firestore';
 
 import {
@@ -46,7 +48,6 @@ export interface SessionRecord {
   moduleTitle: string;
   classRoom: string;
   scheduleTime: string;
-  /** Tanggal + jam mulai pertemuan; null untuk sesi lama yang belum punya. */
   waktuMulai: Date | null;
   waktuSelesai: Date | null;
   status: SessionStatus;
@@ -76,6 +77,7 @@ function validateSessionTimes(input: SessionInput) {
   ) {
     throw new Error('Tanggal dan jam sesi wajib diisi.');
   }
+
   if (input.waktuSelesai <= input.waktuMulai) {
     throw new Error('Jam selesai harus setelah jam mulai.');
   }
@@ -83,14 +85,22 @@ function validateSessionTimes(input: SessionInput) {
 
 function readOptionalText(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
+
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function mapSessionRecord(id: string, data: DocumentData): SessionRecord {
+function mapSessionRecord(
+  id: string,
+  data: DocumentData,
+): SessionRecord {
   const labId = readOptionalText(data.labId);
+
   const presetLabName =
-    labId && isLaboratoryId(labId) ? getLaboratoryPreset(labId).name : undefined;
+    labId && isLaboratoryId(labId)
+      ? getLaboratoryPreset(labId).name
+      : undefined;
+
   const labName = readOptionalText(data.labName) ?? presetLabName;
   const classRoom = readOptionalText(data.classRoom) ?? labName ?? '';
 
@@ -107,28 +117,32 @@ function mapSessionRecord(id: string, data: DocumentData): SessionRecord {
     waktuMulai: toDateValue(data.waktuMulai),
     waktuSelesai: toDateValue(data.waktuSelesai),
     status: data.status as SessionStatus,
-    sessionNote: typeof data.sessionNote === 'string' ? data.sessionNote : '',
+    sessionNote:
+      typeof data.sessionNote === 'string' ? data.sessionNote : '',
     createdBy: readOptionalText(data.createdBy) ?? '',
   };
 }
 
 function validateSessionLabInput(input: SessionInput): SessionInput {
-  if (typeof input.labId !== 'string' || input.labId.trim().length === 0) {
+  const trimmedLabId = input.labId.trim();
+
+  if (!trimmedLabId) {
     throw new Error('Pilih lokasi laboratorium yang valid.');
   }
 
-  // Modul milik tiap sesi (berbeda per pertemuan), bukan disalin dari jadwal.
   if (!input.moduleTitle.trim()) {
     throw new Error('Modul atau materi pertemuan wajib diisi.');
   }
 
   const trimmedLabName = input.labName.trim();
+
   if (!trimmedLabName) {
     throw new Error('Nama lokasi laboratorium wajib diisi.');
   }
 
   return {
     ...input,
+    labId: trimmedLabId,
     labName: trimmedLabName,
     classRoom: input.classRoom.trim() || trimmedLabName,
   };
@@ -136,12 +150,13 @@ function validateSessionLabInput(input: SessionInput): SessionInput {
 
 // ==========================================
 // MENGAMBIL SEMUA SESI SECARA REAL-TIME
+// KOMPATIBILITAS PEMANGGIL LAMA
 // ==========================================
 
 export function subscribeSessions(
   onData: (sessions: SessionRecord[]) => void,
   onError: (error: Error) => void,
-) {
+): Unsubscribe {
   const sessionsQuery = query(
     collection(db, 'sessions'),
     orderBy('createdAt', 'desc'),
@@ -161,6 +176,130 @@ export function subscribeSessions(
 }
 
 // ==========================================
+// MENGAMBIL SESI BERDASARKAN LAB AS PRAK
+// FR-14
+// ==========================================
+
+export function subscribeSessionsByLabIds(
+  labIds: string[],
+  onData: (sessions: SessionRecord[]) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  const validLabIds = Array.from(
+    new Set(
+      labIds
+        .filter((labId) => typeof labId === 'string')
+        .map((labId) => labId.trim())
+        .filter((labId) => labId.length > 0),
+    ),
+  );
+
+  // Tidak ada keanggotaan aktif berarti tidak ada sesi yang ditampilkan.
+  if (validLabIds.length === 0) {
+    onData([]);
+    return () => {};
+  }
+
+  let active = true;
+
+  const readyLabIds = new Set<string>();
+
+  // Menyimpan sesi dari seluruh laboratorium yang diizinkan.
+  const sessionsById = new Map<
+    string,
+    {
+      session: SessionRecord;
+      createdAt: number;
+    }
+  >();
+
+  const sessionIdsByLab = new Map<string, Set<string>>();
+
+  function emitSessions() {
+    if (!active || readyLabIds.size !== validLabIds.length) {
+      return;
+    }
+
+    const sessions = Array.from(sessionsById.values())
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((item) => item.session);
+
+    onData(sessions);
+  }
+
+  const unsubscribers = validLabIds.map((labId) => {
+    // Query dibatasi langsung oleh labId, bukan mengambil seluruh sesi.
+    const labSessionsQuery = query(
+      collection(db, 'sessions'),
+      where('labId', '==', labId),
+    );
+
+    return onSnapshot(
+      labSessionsQuery,
+      (snapshot) => {
+        if (!active) return;
+
+        const nextSessionIds = new Set<string>();
+
+        snapshot.docs.forEach((item) => {
+          const data = item.data();
+
+          // Validasi tambahan agar sesi tidak masuk ke laboratorium lain.
+          if (data.labId !== labId) return;
+
+          nextSessionIds.add(item.id);
+
+          const createdAtValue = data.createdAt;
+
+          const createdAt =
+            typeof createdAtValue?.toMillis === 'function'
+              ? createdAtValue.toMillis()
+              : createdAtValue instanceof Date
+                ? createdAtValue.getTime()
+                : 0;
+
+          sessionsById.set(item.id, {
+            session: mapSessionRecord(item.id, data),
+            createdAt,
+          });
+        });
+
+        // Hapus sesi yang sudah dihapus atau pindah laboratorium.
+        const previousIds = sessionIdsByLab.get(labId);
+
+        previousIds?.forEach((sessionId) => {
+          if (!nextSessionIds.has(sessionId)) {
+            sessionsById.delete(sessionId);
+          }
+        });
+
+        sessionIdsByLab.set(labId, nextSessionIds);
+        readyLabIds.add(labId);
+
+        emitSessions();
+      },
+      (error) => {
+        if (active) {
+          onError(error);
+        }
+      },
+    );
+  });
+
+  return () => {
+    active = false;
+
+    unsubscribers.forEach((unsubscribe) => {
+      unsubscribe();
+    });
+
+    sessionsById.clear();
+    sessionIdsByLab.clear();
+    readyLabIds.clear();
+  };
+}
+
+// ==========================================
 // MEMBUAT SESI BARU
 // ==========================================
 
@@ -174,6 +313,7 @@ export async function createSession(
   await addDoc(collection(db, 'sessions'), {
     ...validInput,
     status: 'dijadwalkan',
+    hasAttendance: false,
     createdBy,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -192,7 +332,6 @@ export async function updateSession(
   const validInput = validateSessionLabInput(input);
 
   const sessionRef = doc(db, 'sessions', sessionId);
-
   const sessionSnapshot = await getDoc(sessionRef);
 
   if (!sessionSnapshot.exists()) {
@@ -212,8 +351,8 @@ export async function updateSession(
     updatedAt: serverTimestamp(),
   });
 
-  // FR-20: beri tahu praktikan hanya jika waktu/lokasi/materi benar-benar berubah.
   const changes = diffSessionChanges(before, validInput);
+
   if (changes.length === 0) return null;
 
   return notifyScheduleChanged({
@@ -253,8 +392,6 @@ export async function openSession(
     transaction.update(sessionRef, {
       status: 'dibuka',
 
-      // Catatan diperbarui jika diberikan.
-      // Jika tidak ada catatan, nilai sebelumnya tetap dipertahankan.
       ...(note !== undefined
         ? { sessionNote: note.trim() }
         : {}),
@@ -264,7 +401,6 @@ export async function openSession(
     });
   });
 
-  // FR-19: sesi sudah tersimpan sebagai 'dibuka'; kegagalan notifikasi tidak membatalkannya.
   return notifySessionOpened(sessionId);
 }
 
@@ -307,16 +443,25 @@ export async function deleteSession(
   sessionId: string,
 ) {
   const sessionRef = doc(db, 'sessions', sessionId);
-
   const sessionSnapshot = await getDoc(sessionRef);
 
   if (!sessionSnapshot.exists()) {
     throw new Error('Sesi tidak ditemukan.');
   }
 
-  if (sessionSnapshot.data().status !== 'dijadwalkan') {
+  const sessionData = sessionSnapshot.data();
+
+  if (sessionData.status !== 'dijadwalkan') {
     throw new Error(
       'Sesi yang sudah dibuka atau ditutup tidak dapat dihapus.',
+    );
+  }
+
+  // Rules memerlukan penanda false yang eksplisit. Sesi lama tanpa
+  // field ini harus diverifikasi/migrasi dahulu sebelum dapat dihapus.
+  if (sessionData.hasAttendance !== false) {
+    throw new Error(
+      'Sesi belum memiliki penanda presensi yang valid. Verifikasi data presensi sesi ini terlebih dahulu.',
     );
   }
 

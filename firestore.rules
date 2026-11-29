@@ -3,7 +3,10 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ---------- Helper Autentikasi & Role ----------
+    // ==========================================
+    // HELPER UMUM
+    // ==========================================
+
     function signedIn() {
       return request.auth != null;
     }
@@ -16,124 +19,419 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid);
     }
 
-    function hasUserDoc() {
-      return signedIn() && exists(userDoc(request.auth.uid));
-    }
-
-    function userRole() {
-      return get(userDoc(request.auth.uid)).data.role;
-    }
-
-    function isAslabRole(role) {
-      return role in ['ASLAB', 'aslab'];
-    }
-
-    function isAsprakRole(role) {
-      return role in ['ASPRAK', 'asprak', 'ASISTEN', 'asisten'];
-    }
-
-    function isPraktikanRole(role) {
-      return role in ['PRAKTIKAN', 'praktikan'];
-    }
-
-    function isSameNormalizedRole(a, b) {
-      return (isAslabRole(a) && isAslabRole(b))
-        || (isAsprakRole(a) && isAsprakRole(b))
-        || (isPraktikanRole(a) && isPraktikanRole(b));
-    }
-
     function isAslab() {
-      return hasUserDoc() && isAslabRole(userRole());
+      return signedIn()
+        && exists(userDoc(request.auth.uid))
+        && get(userDoc(request.auth.uid)).data.role
+          in ['aslab', 'ASLAB'];
     }
 
     function isAsprak() {
-      return hasUserDoc() && isAsprakRole(userRole());
+      return signedIn()
+        && exists(userDoc(request.auth.uid))
+        && get(userDoc(request.auth.uid)).data.role
+          in ['asisten', 'ASISTEN', 'asprak', 'ASPRAK'];
     }
 
+    // Memastikan akun memiliki role Praktikan.
     function isPraktikan() {
-      return hasUserDoc() && isPraktikanRole(userRole());
+      return signedIn()
+        && exists(userDoc(request.auth.uid))
+        && get(userDoc(request.auth.uid)).data.role
+          in ['praktikan', 'PRAKTIKAN'];
     }
 
+    // Kompatibilitas untuk aturan lama yang membutuhkan role asisten.
     function isAsisten() {
       return isAslab() || isAsprak();
     }
 
-    // ---------- Helper Keanggotaan Lab ----------
-    function labMemberPath(labId, uid) {
-      return /databases/$(database)/documents/labMembers/$(labId + '_' + uid);
+    // Dokumen membership menggunakan ID: {labId}_{uid}.
+    function labMemberDoc(labId) {
+      return /databases/$(database)/documents/labMembers/$(labId + '_' + request.auth.uid);
     }
 
+    // Memastikan Praktikan merupakan anggota aktif laboratorium.
+    function isPraktikanOfLab(labId) {
+      return isPraktikan()
+        && labId is string
+        && exists(labMemberDoc(labId))
+        && get(labMemberDoc(labId)).data.labId == labId
+        && get(labMemberDoc(labId)).data.userId == request.auth.uid
+        && get(labMemberDoc(labId)).data.peran == 'praktikan'
+        && get(labMemberDoc(labId)).data.aktif == true;
+    }
+
+    // Memastikan Asprak memiliki membership aktif pada laboratorium.
     function isAsprakOfLab(labId) {
       return isAsprak()
         && labId is string
-        && labId.size() > 0
-        && exists(labMemberPath(labId, request.auth.uid))
-        && get(labMemberPath(labId, request.auth.uid)).data.aktif == true
-        && get(labMemberPath(labId, request.auth.uid)).data.peran == 'asprak';
+        && exists(labMemberDoc(labId))
+        && get(labMemberDoc(labId)).data.labId == labId
+        && get(labMemberDoc(labId)).data.userId == request.auth.uid
+        && get(labMemberDoc(labId)).data.peran == 'asprak'
+        && get(labMemberDoc(labId)).data.aktif == true;
     }
 
-    // ---------- Helper Dokumen & Lokasi ----------
+    // Aslab memiliki akses global, Asprak hanya ke lab miliknya.
+    function canManageLab(labId) {
+      return isAslab() || isAsprakOfLab(labId);
+    }
+
+    // Akses baca laboratorium.
+    function canReadLab(labId) {
+      return signedIn()
+        && (!isAsprak() || isAsprakOfLab(labId));
+    }
+
+    function classPath(classId) {
+      return /databases/$(database)/documents/classes/$(classId);
+    }
+
+    function canManageClass(classId) {
+      return exists(classPath(classId))
+        && canManageLab(
+          get(classPath(classId)).data.get('labId', '')
+        );
+    }
+
     function validStatusSesi() {
-      return request.resource.data.status in ['dijadwalkan', 'dibuka', 'ditutup'];
+      return request.resource.data.status in [
+        'dijadwalkan',
+        'dibuka',
+        'ditutup'
+      ];
+    }
+
+    // Status sesi hanya boleh bergerak maju. Sesi tidak boleh dibuka
+    // kembali setelah ditutup atau dikembalikan ke status dijadwalkan.
+    function validSessionStatusTransition() {
+      let previousStatus = resource.data.get('status', '');
+      let nextStatus = request.resource.data.get('status', '');
+
+      return nextStatus == previousStatus
+        || (
+          previousStatus == 'dijadwalkan'
+          && nextStatus == 'dibuka'
+        )
+        || (
+          previousStatus == 'dibuka'
+          && nextStatus == 'ditutup'
+        );
+    }
+
+    function sessionPath(sessionId) {
+      return /databases/$(database)/documents/sessions/$(sessionId);
     }
 
     function sessionDoc(sessionId) {
-      return get(/databases/$(database)/documents/sessions/$(sessionId)).data;
+      return get(sessionPath(sessionId)).data;
+    }
+
+    function attendanceDocPath(sessionId, uid) {
+      return /databases/$(database)/documents/sessions/$(sessionId)/attendance/$(uid);
+    }
+
+    // Praktikan hanya boleh menandai sesi memiliki presensi ketika
+    // dokumen presensinya sendiri dibuat pada transaksi yang sama.
+    function validAttendanceFlagUpdate(sessionId) {
+      let path = attendanceDocPath(sessionId, request.auth.uid);
+
+      return isPraktikanOfLab(resource.data.get('labId', ''))
+        && resource.data.status == 'dibuka'
+        && resource.data.get('hasAttendance', false) == false
+        && request.resource.data.get('hasAttendance', false) == true
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['hasAttendance'])
+        && !exists(path)
+        && existsAfter(path)
+        && getAfter(path).data.uid == request.auth.uid
+        && getAfter(path).data.labId == resource.data.get('labId', '')
+        && getAfter(path).data.waktu == request.time;
+    }
+
+    // Referensi audit log untuk koreksi presensi.
+    function attendanceAuditDocPath(sessionId, uid, auditId) {
+      return /databases/$(database)/documents/sessions/$(sessionId)/attendance/$(uid)/auditLogs/$(auditId);
+    }
+
+    // Koreksi presensi hanya sah jika audit log yang cocok ikut dibuat
+    // dalam transaksi/batch yang sama.
+    function validAttendanceAuditAfter(
+      sessionId,
+      uid,
+      auditId,
+      previousStatus,
+      newStatus,
+      reason
+    ) {
+      let path = attendanceAuditDocPath(sessionId, uid, auditId);
+
+      return auditId is string
+        && auditId.size() > 0
+        && !exists(path)
+        && existsAfter(path)
+        && getAfter(path).data.previousStatus == previousStatus
+        && getAfter(path).data.newStatus == newStatus
+        && getAfter(path).data.reason == reason
+        && getAfter(path).data.changedBy == request.auth.uid
+        && getAfter(path).data.changedAt == request.time;
+    }
+
+    function leaveRequestDocPath(sessionId, uid) {
+      return /databases/$(database)/documents/leaveRequests/$(sessionId + '_' + uid);
+    }
+
+    function fineDocPath(fineId) {
+      return /databases/$(database)/documents/fines/$(fineId);
     }
 
     function labDoc(labId) {
-      return get(/databases/$(database)/documents/laboratories/$(labId)).data;
+      return get(
+        /databases/$(database)/documents/laboratories/$(labId)
+      ).data;
     }
 
-    function leaveRequestLabId(data) {
-      return data.get('labId', sessionDoc(data.sessionId).get('labId', ''));
+    // ==========================================
+    // HELPER IZIN
+    // ==========================================
+
+    function hasApprovedLeave(sessionId, uid) {
+      return exists(leaveRequestDocPath(sessionId, uid))
+        && get(leaveRequestDocPath(sessionId, uid)).data.status == 'diterima';
     }
 
-    function isRecordOwner(data) {
+    // Izin dapat diterima jika belum ada presensi,
+    // atau jika presensi yang sudah ada merupakan presensi terlambat.
+    function canAcceptLeaveWithAttendance(sessionId, uid) {
+      let path = attendanceDocPath(sessionId, uid);
+
+      return !exists(path)
+        || (
+          exists(path)
+          && get(path).data.get('isLate', false) == true
+          && get(path).data.get('status', 'hadir') == 'hadir'
+        );
+    }
+
+    // ==========================================
+    // HELPER KETERLAMBATAN
+    // ==========================================
+
+    // openedAt menjadi waktu utama.
+    // startedAt menjadi fallback dokumen sesi lama.
+    function sessionStartedAt(sessionId) {
+      let session = sessionDoc(sessionId);
+      let openedAt = session.get('openedAt', null);
+
+      return openedAt is timestamp
+        ? openedAt
+        : session.get('startedAt', null);
+    }
+
+    // Validasi keterlambatan menggunakan waktu server.
+    //
+    // Terlambat jika:
+    // request.time > waktu mulai + grace period.
+    //
+    // Tepat pada batas toleransi tetap dianggap tepat waktu.
+    function validAttendanceLateFlag(
+      sessionId,
+      gracePeriodMenit,
+      isLate
+    ) {
+      let startedAt = sessionStartedAt(sessionId);
+
+      return startedAt is timestamp
+        && gracePeriodMenit is int
+        && gracePeriodMenit >= 0
+        && isLate is bool
+        && isLate == (
+          request.time >
+          startedAt + duration.value(gracePeriodMenit, 'm')
+        );
+    }
+
+    // ==========================================
+    // HELPER DENDA
+    // ==========================================
+
+    function isWaivableFineStatus(status) {
+      return status in [
+        'belum_dibayar',
+        'unpaid',
+        'failed',
+        'gagal',
+        'expired',
+        'kedaluwarsa'
+      ];
+    }
+
+    function isProtectedFineStatus(status) {
+      return status in [
+        'pending',
+        'menunggu',
+        'success',
+        'paid',
+        'lunas',
+        'dibebaskan',
+        'waived'
+      ];
+    }
+
+    function fineSessionId(fineId) {
+      return fineId.split('_')[0];
+    }
+
+    function validFineIdPrefix(fineId) {
+      let sessionId = fineSessionId(fineId);
+      let parts = fineId.split('_');
+
+      return parts.size() >= 2
+        && sessionId.size() == 20
+        && sessionId.matches('^[A-Za-z0-9]{20}$');
+    }
+
+    function isFineIdForOwner(fineId) {
+      let sessionId = fineSessionId(fineId);
+
       return signedIn()
-        && (data.get('userId', '') == request.auth.uid
-            || data.get('uid', '') == request.auth.uid
-            || data.get('praktikanId', '') == request.auth.uid);
+        && validFineIdPrefix(fineId)
+        && fineId == sessionId + '_' + request.auth.uid;
     }
 
-    // Pemeriksaan radius di server (Sprint 3 NFR-01). Rules tidak punya trigonometri,
-    // jadi dipakai kotak pembatas di sekitar titik lab: 1 derajat dianggap 110.000 m
-    // (sedikit di bawah nilai sebenarnya ~110.500 m di lintang Semarang), sehingga kotak
-    // ini selalu memuat lingkaran radius. Pemeriksaan jarak yang presisi (haversine)
-    // dilakukan aplikasi dan hasilnya dicek lagi lewat field 'jarak'.
-    function hasLabCoords(lab) {
-      return (lab.keys().hasAll(['lat', 'lng']) && lab.lat is number && lab.lng is number)
-        || (lab.keys().hasAll(['latitude', 'longitude']) && lab.latitude is number && lab.longitude is number);
+    function canManageMissingFine(fineId) {
+      let sessionId = fineSessionId(fineId);
+
+      return isAslab()
+        || (
+          validFineIdPrefix(fineId)
+          && exists(sessionPath(sessionId))
+          && canManageLab(
+            get(sessionPath(sessionId)).data.get('labId', '')
+          )
+        );
     }
+
+    function fineMatchesAttendanceAfter(
+      sessionId,
+      uid,
+      labId
+    ) {
+      let fineId = sessionId + '_' + uid;
+      let path = fineDocPath(fineId);
+
+      return existsAfter(path)
+        && getAfter(path).data.attendanceId == uid
+        && getAfter(path).data.userId == uid
+        && getAfter(path).data.sessionId == sessionId
+        && getAfter(path).data.labId == labId
+        && getAfter(path).data.status == 'belum_dibayar'
+        && getAfter(path).data.createdAt == request.time
+        && getAfter(path).data.updatedAt == request.time;
+    }
+
+    function fineWaiverSatisfiedAfterLeave(
+      sessionId,
+      uid
+    ) {
+      let path = fineDocPath(sessionId + '_' + uid);
+
+      return !exists(path)
+        || (
+          exists(path)
+          && isProtectedFineStatus(
+            get(path).data.get('status', '')
+          )
+        )
+        || (
+          exists(path)
+          && isWaivableFineStatus(
+            get(path).data.get('status', '')
+          )
+          && existsAfter(path)
+          && getAfter(path).data.status == 'dibebaskan'
+          && getAfter(path).data.waiverReason == 'izin_diterima'
+          && getAfter(path).data.waivedBy == request.auth.uid
+          && getAfter(path).data.leaveRequestId == sessionId + '_' + uid
+        );
+    }
+
+    function fineWaiverSatisfiedAfterAttendance(
+      sessionId,
+      uid
+    ) {
+      let path = fineDocPath(sessionId + '_' + uid);
+
+      return !exists(path)
+        || (
+          exists(path)
+          && isProtectedFineStatus(
+            get(path).data.get('status', '')
+          )
+        )
+        || (
+          exists(path)
+          && isWaivableFineStatus(
+            get(path).data.get('status', '')
+          )
+          && existsAfter(path)
+          && getAfter(path).data.status == 'dibebaskan'
+          && getAfter(path).data.waiverReason
+            == 'presensi_dikoreksi_tidak_hadir'
+          && getAfter(path).data.waivedBy == request.auth.uid
+        );
+    }
+
+    // ==========================================
+    // PEMERIKSAAN RADIUS LOKASI
+    // ==========================================
 
     function withinLabBox(lat, lng, lab, radius) {
-      return hasLabCoords(lab)
-        && math.abs(lat - lab.get('lat', lab.get('latitude', 0))) * 110000 <= radius
-        && math.abs(lng - lab.get('lng', lab.get('longitude', 0))) * 110000 <= radius;
+      return math.abs(lat - lab.latitude) * 110000 <= radius
+        && math.abs(lng - lab.longitude) * 110000 <= radius;
     }
 
-    // ---------- users/{uid} ----------
-    // Registrasi mandiri mendukung pilihan role 'ASLAB', 'ASPRAK', atau 'PRAKTIKAN'
-    // (tetap menerima 'praktikan' untuk kompatibilitas backward).
+    // ==========================================
+    // USERS
+    // ==========================================
+
     match /users/{uid} {
       allow read: if isOwner(uid) || isAsisten();
 
+      // Registrasi mandiri hanya boleh menjadi Praktikan.
       allow create: if isOwner(uid)
-        && request.resource.data.keys().hasOnly(['nama', 'email', 'nim', 'role', 'createdAt'])
-        && request.resource.data.keys().hasAll(['nama', 'email', 'role', 'createdAt'])
-        // Pendaftaran mandiri hanya Praktikan; akun Aslab/Asprak dibuat manual oleh pengelola.
+        && request.resource.data.keys().hasOnly([
+          'nama',
+          'email',
+          'nim',
+          'role',
+          'createdAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'nama',
+          'email',
+          'role',
+          'createdAt'
+        ])
         && request.resource.data.role == 'praktikan'
         && request.resource.data.email == request.auth.token.email.lower()
         && request.resource.data.nama is string
         && request.resource.data.nama.size() > 0
         && request.resource.data.nama.size() <= 100
-        && (request.resource.data.nim == null
-            || (request.resource.data.nim is string && request.resource.data.nim.size() <= 30))
+        && (
+          request.resource.data.nim == null
+          || (
+            request.resource.data.nim is string
+            && request.resource.data.nim.size() <= 30
+          )
+        )
         && request.resource.data.createdAt == request.time;
 
-      // Pemilik hanya boleh mengubah nama/nim. role & email tidak bisa diubah.
+      // Pemilik hanya boleh mengubah nama dan NIM.
       allow update: if isOwner(uid)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nama', 'nim'])
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['nama', 'nim'])
         && request.resource.data.nama is string
         && request.resource.data.nama.size() > 0
         && request.resource.data.nama.size() <= 100;
@@ -141,204 +439,901 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // ---------- classes, members, schedules (Sprint 1–3) ----------
+    // ==========================================
+    // CLASSES DAN MEMBERS
+    // ==========================================
+
     match /classes/{classId} {
-      allow read: if signedIn();
-      allow write: if isAsisten();
+      allow read: if canReadLab(
+        resource.data.get('labId', '')
+      );
+
+      // Hanya Aslab yang boleh mengelola kelas.
+      allow create, update, delete: if isAslab();
 
       match /members/{uid} {
-        allow read: if signedIn();
-        allow write: if isAsisten();
+        // Hanya Aslab atau Asprak dengan membership aktif pada lab kelas
+        // yang dapat membaca daftar anggota kelas.
+        allow read: if canManageClass(classId);
+
+        // Distribusi anggota kelas hanya boleh dikelola Aslab.
+        allow create, update, delete: if isAslab();
       }
     }
 
-    match /schedules/{scheduleId} {
-      allow read: if signedIn();
-      allow write: if isAsisten();
-    }
+    // ==========================================
+    // LABORATORIES
+    // ==========================================
 
-    // ---------- laboratories (Sprint 3 & 4 — NFR-01) ----------
-    // Semua user login boleh membaca; hanya Aslab yang boleh create/update/delete.
     match /laboratories/{labId} {
-      allow read: if signedIn();
+      allow read: if canReadLab(labId);
+
       allow create, update, delete: if isAslab();
     }
 
-    // ---------- labMembers (Sprint 4 — NFR-01) ----------
-    // ID dokumen deterministik '{labId}_{userId}'. Semua user login boleh read;
-    // hanya Aslab yang boleh create/update/delete.
-    match /labMembers/{memberId} {
-      allow read: if signedIn();
+    // ==========================================
+    // LAB MEMBERS
+    // ==========================================
 
-      allow create, update: if isAslab()
-        && request.resource.data.keys().hasOnly(
-             ['labId', 'userId', 'peran', 'aktif', 'createdAt', 'updatedAt'])
-        && request.resource.data.keys().hasAll(
-             ['labId', 'userId', 'peran', 'aktif'])
-        && request.resource.data.labId is string
-        && request.resource.data.userId is string
-        && memberId == request.resource.data.labId + '_' + request.resource.data.userId
-        && exists(/databases/$(database)/documents/laboratories/$(request.resource.data.labId))
-        && exists(/databases/$(database)/documents/users/$(request.resource.data.userId))
-        && request.resource.data.peran in ['praktikan', 'asprak']
-        && request.resource.data.aktif is bool;
+    match /labMembers/{membershipId} {
+      allow read: if isAslab()
+        || (
+          signedIn()
+          && resource.data.userId == request.auth.uid
+        );
 
-      allow delete: if isAslab();
+      allow create, update, delete: if isAslab();
     }
 
-    // ---------- sessions & attendance (Sprint 3 & 4 — NFR-01) ----------
-    // Asprak hanya boleh mengelola sesi pada labId tempat ia terdaftar aktif di labMembers.
-    // Aslab & Praktikan tetap dapat membaca sesuai kebutuhan dashboard dan jadwal.
+    // ==========================================
+    // SCHEDULES
+    // ==========================================
+
+    match /schedules/{scheduleId} {
+      allow read: if canReadLab(
+        resource.data.get('labId', '')
+      );
+
+      // Asprak hanya membaca jadwal.
+      allow create, update, delete: if isAslab();
+    }
+
+    // ==========================================
+    // SESSIONS
+    // ==========================================
+
     match /sessions/{sessionId} {
-      allow read: if signedIn();
-      allow create: if isAsprakOfLab(request.resource.data.get('labId', '')) && validStatusSesi();
-      allow update: if isAsprakOfLab(resource.data.get('labId', ''))
-        && isAsprakOfLab(request.resource.data.get('labId', ''))
-        && validStatusSesi();
-      allow delete: if isAsprakOfLab(resource.data.get('labId', ''));
+      allow read: if canReadLab(
+        resource.data.get('labId', '')
+      );
 
-      // Subkoleksi presensi Sprint 3: ID dokumen = uid praktikan.
+      allow create: if canManageLab(
+          request.resource.data.get('labId', '')
+        )
+        && validStatusSesi()
+        && request.resource.data.hasAttendance == false;
+
+      // Pengelola boleh mengubah detail sesi dan memajukan status,
+      // tetapi tidak boleh menghapus/menurunkan penanda presensi.
+      // Perubahan hasAttendance false -> true hanya boleh terjadi
+      // bersamaan dengan pembuatan dokumen presensi Praktikan.
+      allow update: if (
+          canManageLab(resource.data.get('labId', ''))
+          && request.resource.data.get('labId', '')
+            == resource.data.get('labId', '')
+          && validStatusSesi()
+          && validSessionStatusTransition()
+          && (
+            (
+              resource.data.keys().hasAny(['hasAttendance'])
+              && request.resource.data.keys().hasAny(['hasAttendance'])
+              && request.resource.data.hasAttendance
+                == resource.data.hasAttendance
+            )
+            || (
+              !resource.data.keys().hasAny(['hasAttendance'])
+              && !request.resource.data.keys().hasAny(['hasAttendance'])
+            )
+          )
+        ) || validAttendanceFlagUpdate(sessionId);
+
+      // Sesi hanya dapat dihapus sebelum dibuka dan jika penanda
+      // presensi secara eksplisit false. Dokumen lama tanpa penanda
+      // ditolak sampai status datanya dimigrasikan/diverifikasi.
+      allow delete: if canManageLab(
+          resource.data.get('labId', '')
+        )
+        && resource.data.get('status', '') == 'dijadwalkan'
+        && resource.data.get('hasAttendance', true) == false;
+
+      // ========================================
+      // PRESENSI PRAKTIKAN
+      // ========================================
+
       match /attendance/{uid} {
-        allow read: if isAslab()
-          || isAsprakOfLab(sessionDoc(sessionId).get('labId', ''))
-          || isOwner(uid);
+        allow read: if canManageLab(
+          sessionDoc(sessionId).get('labId', '')
+        ) || isOwner(uid);
 
-        allow create: if isPraktikan()
-          && isOwner(uid)
+        // --------------------------------------
+        // CREATE PRESENSI
+        // --------------------------------------
+
+        allow create: if (
+
+          // Presensi normal oleh Praktikan.
+          isOwner(uid)
+          && isPraktikanOfLab(
+            sessionDoc(sessionId).get('labId', '')
+          )
           && sessionDoc(sessionId).status == 'dibuka'
-          && request.resource.data.keys().hasOnly(
-               ['uid', 'nama', 'waktu', 'labId', 'latitude', 'longitude', 'jarak'])
-          && request.resource.data.keys().hasAll(
-               ['uid', 'nama', 'waktu', 'labId', 'latitude', 'longitude', 'jarak'])
+          && getAfter(sessionPath(sessionId)).data.hasAttendance == true
+          && !hasApprovedLeave(sessionId, uid)
+
+          && request.resource.data.keys().hasOnly([
+            'uid',
+            'nama',
+            'waktu',
+            'labId',
+            'latitude',
+            'longitude',
+            'jarak',
+            'isLate',
+            'gracePeriodMenit'
+          ])
+
+          && request.resource.data.keys().hasAll([
+            'uid',
+            'nama',
+            'waktu',
+            'labId',
+            'latitude',
+            'longitude',
+            'jarak',
+            'isLate',
+            'gracePeriodMenit'
+          ])
+
           && request.resource.data.uid == uid
           && request.resource.data.nama is string
+          && request.resource.data.nama.size() > 0
           && request.resource.data.waktu == request.time
           && request.resource.data.labId is string
-          && request.resource.data.labId == sessionDoc(sessionId).get('labId', '')
-          && exists(/databases/$(database)/documents/laboratories/$(request.resource.data.labId))
+
+          && request.resource.data.labId
+            == sessionDoc(sessionId).get('labId', '')
+
+          && exists(
+            /databases/$(database)/documents/laboratories/$(request.resource.data.labId)
+          )
+
           && request.resource.data.latitude is number
           && request.resource.data.longitude is number
           && request.resource.data.jarak is number
           && request.resource.data.jarak >= 0
-          && request.resource.data.jarak <= labDoc(request.resource.data.labId).get('radius', 50)
-          && withinLabBox(
-               request.resource.data.latitude,
-               request.resource.data.longitude,
-               labDoc(request.resource.data.labId),
-               labDoc(request.resource.data.labId).get('radius', 50));
 
-        allow update, delete: if isAsprakOfLab(sessionDoc(sessionId).get('labId', ''));
+          && request.resource.data.jarak
+            <= labDoc(request.resource.data.labId).get('radius', 50)
+
+          && withinLabBox(
+            request.resource.data.latitude,
+            request.resource.data.longitude,
+            labDoc(request.resource.data.labId),
+            labDoc(request.resource.data.labId).get('radius', 50)
+          )
+
+          // Validasi grace period.
+          && request.resource.data.gracePeriodMenit is int
+          && request.resource.data.gracePeriodMenit >= 0
+          && request.resource.data.gracePeriodMenit
+            == labDoc(request.resource.data.labId)
+              .get('gracePeriodMenit', -1)
+
+          // Validasi status terlambat menggunakan waktu server.
+          && validAttendanceLateFlag(
+            sessionId,
+            request.resource.data.gracePeriodMenit,
+            request.resource.data.isLate
+          )
+
+          // Jika terlambat, denda wajib ikut dibuat.
+          && (
+            !request.resource.data.isLate
+            || fineMatchesAttendanceAfter(
+              sessionId,
+              uid,
+              request.resource.data.labId
+            )
+          )
+
+        ) || (
+
+          // CREATE DOKUMEN OLEH ASISTEN
+          // Ketika mengoreksi peserta menjadi Hadir.
+
+          canManageLab(
+            sessionDoc(sessionId).get('labId', '')
+          )
+          && sessionDoc(sessionId).status in ['dibuka', 'ditutup']
+          && !hasApprovedLeave(sessionId, uid)
+
+          && request.resource.data.keys().hasOnly([
+            'uid',
+            'nama',
+            'status',
+            'correctedAt',
+            'correctedBy',
+            'correctionReason',
+            'lastAuditId'
+          ])
+
+          && request.resource.data.keys().hasAll([
+            'uid',
+            'nama',
+            'status',
+            'correctedAt',
+            'correctedBy',
+            'correctionReason',
+            'lastAuditId'
+          ])
+
+          && request.resource.data.uid == uid
+          && request.resource.data.nama is string
+          && request.resource.data.status == 'hadir'
+          && request.resource.data.correctedAt == request.time
+          && request.resource.data.correctedBy == request.auth.uid
+          && request.resource.data.correctionReason is string
+          && request.resource.data.correctionReason.size() >= 5
+          && request.resource.data.correctionReason.size() <= 300
+          && validAttendanceAuditAfter(
+            sessionId,
+            uid,
+            request.resource.data.lastAuditId,
+            'tidak_hadir',
+            'hadir',
+            request.resource.data.correctionReason
+          )
+        );
+
+        // --------------------------------------
+        // UPDATE PRESENSI - KOREKSI OLEH ASISTEN
+        // --------------------------------------
+
+        allow update: if canManageLab(
+          sessionDoc(sessionId).get('labId', '')
+        )
+          && sessionDoc(sessionId).status in ['dibuka', 'ditutup']
+          && !hasApprovedLeave(sessionId, uid)
+
+          && request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly([
+              'status',
+              'correctedAt',
+              'correctedBy',
+              'correctionReason',
+              'lastAuditId'
+            ])
+
+          && request.resource.data.status
+            in ['hadir', 'tidak_hadir']
+          && request.resource.data.status
+            != resource.data.get('status', 'hadir')
+
+          && request.resource.data.correctedAt == request.time
+          && request.resource.data.correctedBy == request.auth.uid
+          && request.resource.data.correctionReason is string
+          && request.resource.data.correctionReason.size() >= 5
+          && request.resource.data.correctionReason.size() <= 300
+          && validAttendanceAuditAfter(
+            sessionId,
+            uid,
+            request.resource.data.lastAuditId,
+            resource.data.get('status', 'hadir'),
+            request.resource.data.status,
+            request.resource.data.correctionReason
+          )
+
+          && (
+            request.resource.data.status != 'tidak_hadir'
+            || fineWaiverSatisfiedAfterAttendance(
+              sessionId,
+              uid
+            )
+          );
+
+        // ========================================
+        // AUDIT LOGS
+        // ========================================
+
+        match /auditLogs/{auditId} {
+          allow read: if canManageLab(
+            sessionDoc(sessionId).get('labId', '')
+          ) || isOwner(uid);
+
+          allow create: if canManageLab(
+            sessionDoc(sessionId).get('labId', '')
+          )
+
+            && request.resource.data.keys().hasOnly([
+              'previousStatus',
+              'newStatus',
+              'reason',
+              'changedBy',
+              'changedAt'
+            ])
+
+            && request.resource.data.keys().hasAll([
+              'previousStatus',
+              'newStatus',
+              'reason',
+              'changedBy',
+              'changedAt'
+            ])
+
+            && request.resource.data.previousStatus
+              in ['hadir', 'tidak_hadir']
+
+            && request.resource.data.newStatus
+              in ['hadir', 'tidak_hadir']
+
+            && request.resource.data.previousStatus
+              != request.resource.data.newStatus
+
+            && request.resource.data.reason is string
+            && request.resource.data.reason.size() >= 5
+            && request.resource.data.reason.size() <= 300
+
+            && request.resource.data.changedBy == request.auth.uid
+            && request.resource.data.changedAt == request.time
+
+            && (
+              (
+                exists(
+                  attendanceDocPath(sessionId, uid)
+                )
+                && get(
+                  attendanceDocPath(sessionId, uid)
+                ).data.get('status', 'hadir')
+                  == request.resource.data.previousStatus
+              )
+              ||
+              (
+                !exists(
+                  attendanceDocPath(sessionId, uid)
+                )
+                && request.resource.data.previousStatus
+                  == 'tidak_hadir'
+              )
+            )
+
+            && getAfter(
+              attendanceDocPath(sessionId, uid)
+            ).data.status == request.resource.data.newStatus
+
+            && getAfter(
+              attendanceDocPath(sessionId, uid)
+            ).data.correctedBy == request.auth.uid
+
+            && getAfter(
+              attendanceDocPath(sessionId, uid)
+            ).data.lastAuditId == auditId
+
+            && getAfter(
+              attendanceDocPath(sessionId, uid)
+            ).data.correctedAt == request.time
+
+            && getAfter(
+              attendanceDocPath(sessionId, uid)
+            ).data.correctionReason == request.resource.data.reason;
+
+          allow update, delete: if false;
+        }
+
+        // Dokumen presensi tidak boleh dihapus melalui client.
+        allow delete: if false;
       }
     }
 
-    // ---------- attendances (koleksi top-level Sprint 4 — NFR-01) ----------
-    match /attendances/{attendanceId} {
-      allow read: if isAslab()
-        || isAsprakOfLab(resource.data.get('labId', ''))
-        || (isPraktikan() && isRecordOwner(resource.data));
+    // ==========================================
+    // FINES / DENDA
+    // ==========================================
 
-      allow create: if isPraktikan()
-        && isRecordOwner(request.resource.data)
-        && request.resource.data.get('labId', '') is string
-        && exists(/databases/$(database)/documents/laboratories/$(request.resource.data.get('labId', '')));
+    match /fines/{fineId} {
 
-      allow update: if isAsprakOfLab(resource.data.get('labId', ''))
-        && isAsprakOfLab(request.resource.data.get('labId', ''));
+      allow get: if signedIn()
+        && (
+          (
+            exists(fineDocPath(fineId))
+            && (
+              resource.data.userId == request.auth.uid
+              || canManageLab(
+                resource.data.get('labId', '')
+              )
+            )
+          )
+          ||
+          (
+            !exists(fineDocPath(fineId))
+            && (
+              isFineIdForOwner(fineId)
+              || canManageMissingFine(fineId)
+            )
+          )
+        );
 
-      allow delete: if isAsprakOfLab(resource.data.get('labId', ''));
+      allow list: if signedIn()
+        && (
+          resource.data.userId == request.auth.uid
+          || canManageLab(
+            resource.data.get('labId', '')
+          )
+        );
+
+      // ----------------------------------------
+      // CREATE DENDA
+      // ----------------------------------------
+
+      allow create: if signedIn()
+
+        && request.resource.data.keys().hasOnly([
+          'attendanceId',
+          'userId',
+          'sessionId',
+          'labId',
+          'nominal',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.keys().hasAll([
+          'attendanceId',
+          'userId',
+          'sessionId',
+          'labId',
+          'nominal',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.sessionId is string
+        && request.resource.data.userId is string
+        && request.resource.data.labId is string
+
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.attendanceId == request.auth.uid
+
+        && fineId
+          == request.resource.data.sessionId
+            + '_'
+            + request.auth.uid
+
+        && request.resource.data.nominal is int
+        && request.resource.data.nominal > 0
+
+        && labDoc(request.resource.data.labId)
+          .get('nominalDenda', -1) is int
+
+        && labDoc(request.resource.data.labId)
+          .get('nominalDenda', -1) > 0
+
+        && request.resource.data.nominal
+          == labDoc(
+            request.resource.data.labId
+          ).get('nominalDenda', -1)
+
+        && request.resource.data.status == 'belum_dibayar'
+
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+
+        && sessionDoc(
+          request.resource.data.sessionId
+        ).status == 'dibuka'
+
+        && request.resource.data.labId
+          == sessionDoc(
+            request.resource.data.sessionId
+          ).get('labId', '')
+
+        && exists(
+          /databases/$(database)/documents/laboratories/$(request.resource.data.labId)
+        )
+
+        && labDoc(request.resource.data.labId)
+          .get('gracePeriodMenit', -1) is int
+
+        && labDoc(request.resource.data.labId)
+          .get('gracePeriodMenit', -1) >= 0
+
+        && !exists(
+          attendanceDocPath(
+            request.resource.data.sessionId,
+            request.auth.uid
+          )
+        )
+
+        && existsAfter(
+          attendanceDocPath(
+            request.resource.data.sessionId,
+            request.auth.uid
+          )
+        )
+
+        && getAfter(
+          attendanceDocPath(
+            request.resource.data.sessionId,
+            request.auth.uid
+          )
+        ).data.uid == request.auth.uid
+
+        && getAfter(
+          attendanceDocPath(
+            request.resource.data.sessionId,
+            request.auth.uid
+          )
+        ).data.isLate == true
+
+        && getAfter(
+          attendanceDocPath(
+            request.resource.data.sessionId,
+            request.auth.uid
+          )
+        ).data.waktu == request.time
+
+        && getAfter(
+          attendanceDocPath(
+            request.resource.data.sessionId,
+            request.auth.uid
+          )
+        ).data.labId == request.resource.data.labId
+
+        && getAfter(
+          attendanceDocPath(
+            request.resource.data.sessionId,
+            request.auth.uid
+          )
+        ).data.gracePeriodMenit
+          == labDoc(
+            request.resource.data.labId
+          ).get('gracePeriodMenit', -1)
+
+        && validAttendanceLateFlag(
+          request.resource.data.sessionId,
+          getAfter(
+            attendanceDocPath(
+              request.resource.data.sessionId,
+              request.auth.uid
+            )
+          ).data.gracePeriodMenit,
+          true
+        );
+
+      // ----------------------------------------
+      // UPDATE DENDA
+      // ----------------------------------------
+
+      allow update: if canManageLab(
+        resource.data.get('labId', '')
+      )
+
+        && fineId
+          == resource.data.sessionId
+            + '_'
+            + resource.data.userId
+
+        && isWaivableFineStatus(
+          resource.data.get('status', '')
+        )
+
+        && request.resource.data.status == 'dibebaskan'
+
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'status',
+            'waiverReason',
+            'waivedBy',
+            'waivedAt',
+            'updatedAt',
+            'leaveRequestId'
+          ])
+
+        && request.resource.data.waivedBy == request.auth.uid
+        && request.resource.data.waivedAt == request.time
+        && request.resource.data.updatedAt == request.time
+
+        && (
+
+          // PEMBEBASAN KARENA IZIN DITERIMA
+
+          (
+            request.resource.data.waiverReason == 'izin_diterima'
+
+            && exists(
+              leaveRequestDocPath(
+                resource.data.sessionId,
+                resource.data.userId
+              )
+            )
+
+            && get(
+              leaveRequestDocPath(
+                resource.data.sessionId,
+                resource.data.userId
+              )
+            ).data.status == 'menunggu'
+
+            && get(
+              leaveRequestDocPath(
+                resource.data.sessionId,
+                resource.data.userId
+              )
+            ).data.uid == resource.data.userId
+
+            && get(
+              leaveRequestDocPath(
+                resource.data.sessionId,
+                resource.data.userId
+              )
+            ).data.sessionId == resource.data.sessionId
+
+            && getAfter(
+              leaveRequestDocPath(
+                resource.data.sessionId,
+                resource.data.userId
+              )
+            ).data.status == 'diterima'
+
+            && getAfter(
+              leaveRequestDocPath(
+                resource.data.sessionId,
+                resource.data.userId
+              )
+            ).data.reviewedBy == request.auth.uid
+
+            && request.resource.data.leaveRequestId
+              == resource.data.sessionId
+                + '_'
+                + resource.data.userId
+          )
+
+          ||
+
+          // PEMBEBASAN KARENA KOREKSI PRESENSI
+
+          (
+            request.resource.data.waiverReason
+              == 'presensi_dikoreksi_tidak_hadir'
+
+            && !request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasAny(['leaveRequestId'])
+
+            && exists(
+              attendanceDocPath(
+                resource.data.sessionId,
+                resource.data.userId
+              )
+            )
+
+            && get(
+              attendanceDocPath(
+                resource.data.sessionId,
+                resource.data.userId
+              )
+            ).data.get('status', 'hadir')
+              != 'tidak_hadir'
+
+            && getAfter(
+              attendanceDocPath(
+                resource.data.sessionId,
+                resource.data.userId
+              )
+            ).data.status == 'tidak_hadir'
+
+            && getAfter(
+              attendanceDocPath(
+                resource.data.sessionId,
+                resource.data.userId
+              )
+            ).data.correctedBy == request.auth.uid
+          )
+        );
+
+      allow delete: if false;
     }
 
-    // ---------- Token push notification (Sprint 3 — P3) ----------
+    // ==========================================
+    // PUSH TOKENS
+    // ==========================================
+
     match /pushTokens/{uid} {
       allow read: if isOwner(uid) || isAsisten();
 
       allow create: if isOwner(uid)
-        && request.resource.data.keys().hasOnly(['uid', 'role', 'tokens', 'platform', 'updatedAt'])
-        && request.resource.data.keys().hasAll(['uid', 'role', 'tokens'])
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'role',
+          'tokens',
+          'platform',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'role',
+          'tokens'
+        ])
         && request.resource.data.uid == uid
-        && isSameNormalizedRole(request.resource.data.role, get(userDoc(uid)).data.role)
+        && request.resource.data.role
+          == get(userDoc(uid)).data.role
         && request.resource.data.tokens is list
         && request.resource.data.tokens.size() <= 20;
 
-      allow update: if (isOwner(uid)
-          && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['role', 'tokens', 'platform', 'updatedAt'])
-          && isSameNormalizedRole(request.resource.data.role, get(userDoc(uid)).data.role)
-          && request.resource.data.tokens is list
-          && request.resource.data.tokens.size() <= 20)
-        || (isAsisten()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tokens'])
-          && request.resource.data.tokens.size() <= resource.data.tokens.size());
+      allow update: if (
+        isOwner(uid)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'role',
+            'tokens',
+            'platform',
+            'updatedAt'
+          ])
+        && request.resource.data.role
+          == get(userDoc(uid)).data.role
+        && request.resource.data.tokens is list
+        && request.resource.data.tokens.size() <= 20
+      ) || (
+        isAsisten()
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly(['tokens'])
+        && request.resource.data.tokens.size()
+          <= resource.data.tokens.size()
+      );
 
       allow delete: if false;
     }
 
-    // ---------- Pengajuan izin (Sprint 3 & 4 — NFR-01) ----------
-    // ID dokumen WAJIB '{sessionId}_{uid}'.
-    // Asprak hanya dapat membaca/memutuskan izin untuk sesi pada lab tempat ia aktif.
+    // ==========================================
+    // PENGAJUAN IZIN
+    // ==========================================
+
     match /leaveRequests/{requestId} {
-      allow read: if isAslab()
-        || isAsprakOfLab(leaveRequestLabId(resource.data))
-        || isRecordOwner(resource.data);
+      allow read: if (
+        signedIn()
+        && resource.data.uid == request.auth.uid
+      ) || canManageLab(
+        sessionDoc(resource.data.sessionId).get('labId', '')
+      );
+
+      // ----------------------------------------
+      // CREATE PENGAJUAN IZIN
+      // ----------------------------------------
 
       allow create: if isPraktikan()
         && request.resource.data.uid == request.auth.uid
-        && (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid)
-        && requestId == request.resource.data.sessionId + '_' + request.auth.uid
-        && request.resource.data.keys().hasOnly(
-             ['uid', 'userId', 'nama', 'sessionId', 'labId', 'alasan', 'kategoriAI', 'status', 'createdAt'])
-        && request.resource.data.keys().hasAll(
-             ['uid', 'sessionId', 'alasan', 'status', 'createdAt'])
+
+        && requestId
+          == request.resource.data.sessionId + '_' + request.auth.uid
+
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'nama',
+          'sessionId',
+          'alasan',
+          'kategoriAI',
+          'sentimenAI',
+          'statusAnalisisAI',
+          'status',
+          'createdAt'
+        ])
+
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'sessionId',
+          'alasan',
+          'sentimenAI',
+          'statusAnalisisAI',
+          'status',
+          'createdAt'
+        ])
+
         && request.resource.data.sessionId is string
+
+        && exists(sessionPath(request.resource.data.sessionId))
+        && sessionDoc(request.resource.data.sessionId).get('labId', '') is string
+        && isPraktikanOfLab(
+          sessionDoc(request.resource.data.sessionId).get('labId', '')
+        )
+
+        && !exists(
+          attendanceDocPath(
+            request.resource.data.sessionId,
+            request.auth.uid
+          )
+        )
+
         && request.resource.data.alasan is string
         && request.resource.data.alasan.size() >= 5
         && request.resource.data.alasan.size() <= 500
-        && (request.resource.data.kategoriAI == null
-            || (request.resource.data.kategoriAI is string
-                && request.resource.data.kategoriAI.size() <= 50))
+
+        && (
+          request.resource.data.kategoriAI == null
+          || (
+            request.resource.data.kategoriAI is string
+            && request.resource.data.kategoriAI.size() <= 50
+          )
+        )
+
+        && (
+          request.resource.data.sentimenAI == null
+          || request.resource.data.sentimenAI
+            in ['positif', 'netral', 'negatif']
+        )
+
+        && request.resource.data.statusAnalisisAI
+          in ['berhasil', 'tidak_tersedia']
+
+        && (
+          (
+            request.resource.data.statusAnalisisAI == 'berhasil'
+            && request.resource.data.sentimenAI != null
+          )
+          || (
+            request.resource.data.statusAnalisisAI == 'tidak_tersedia'
+            && request.resource.data.sentimenAI == null
+          )
+        )
+
         && request.resource.data.status == 'menunggu'
         && request.resource.data.createdAt == request.time;
 
-      allow update: if isAsprakOfLab(leaveRequestLabId(resource.data))
-        && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'reviewedBy', 'reviewedAt', 'catatanAsisten'])
-        && request.resource.data.status in ['diterima', 'ditolak']
-        && request.resource.data.reviewedBy == request.auth.uid;
+      // ----------------------------------------
+      // REVIEW PENGAJUAN IZIN
+      // ----------------------------------------
 
-      // Ajukan ulang: Praktikan pemilik mengembalikan izin DITOLAK ke "menunggu" dengan
-      // alasan baru selama sesi belum ditutup. Keputusan Asprak sebelumnya wajib dihapus.
-      allow update: if isPraktikan()
-        && isRecordOwner(resource.data)
-        && resource.data.status == 'ditolak'
-        && sessionDoc(resource.data.sessionId).get('status', '') != 'ditutup'
-        && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['alasan', 'kategoriAI', 'status', 'createdAt', 'reviewedBy', 'reviewedAt', 'catatanAsisten'])
-        && !('reviewedBy' in request.resource.data)
-        && !('reviewedAt' in request.resource.data)
-        && !('catatanAsisten' in request.resource.data)
-        && request.resource.data.alasan is string
-        && request.resource.data.alasan.size() >= 5
-        && request.resource.data.alasan.size() <= 500
-        && (request.resource.data.kategoriAI == null
-            || (request.resource.data.kategoriAI is string
-                && request.resource.data.kategoriAI.size() <= 50))
-        && request.resource.data.status == 'menunggu'
-        && request.resource.data.createdAt == request.time;
+      allow update: if canManageLab(
+        sessionDoc(resource.data.sessionId).get('labId', '')
+      )
+
+        && resource.data.status == 'menunggu'
+
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'status',
+            'reviewedBy',
+            'reviewedAt',
+            'catatanAsisten'
+          ])
+
+        && request.resource.data.status
+          in ['diterima', 'ditolak']
+
+        && (
+          request.resource.data.status != 'diterima'
+          || canAcceptLeaveWithAttendance(
+            resource.data.sessionId,
+            resource.data.uid
+          )
+        )
+
+        && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewedAt == request.time
+
+        && (
+          request.resource.data.status != 'diterima'
+          || fineWaiverSatisfiedAfterLeave(
+            resource.data.sessionId,
+            resource.data.uid
+          )
+        );
 
       allow delete: if false;
-    }
-
-    // ---------- Denda & Pembayaran (Sprint 4 — NFR-01) ----------
-    // Praktikan hanya membaca milik sendiri, Aslab membaca untuk dashboard keuangan.
-    // Mutasi data denda & status pembayaran hanya melalui Backend / Firebase Admin SDK.
-    match /fines/{fineId} {
-      allow read: if isAslab() || (isPraktikan() && isRecordOwner(resource.data));
-      allow create, update, delete: if false;
-    }
-
-    match /payments/{paymentId} {
-      allow read: if isAslab() || (isPraktikan() && isRecordOwner(resource.data));
-      allow create, update, delete: if false;
     }
   }
 }

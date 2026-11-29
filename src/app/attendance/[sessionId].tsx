@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -11,12 +11,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FONT } from '@/constants/fonts';
 import { useAuth } from '@/context/AuthContext';
-import {
-  subscribeLaboratoryById,
-  type LaboratoryLocation,
-} from '@/features/assistant/services/laboratory-service';
+import { FONT } from '@/constants/fonts';
 import { useDeviceLocation } from '@/features/location/hooks/use-device-location';
 import type { DeviceCoordinates } from '@/features/location/types';
 import {
@@ -24,46 +20,58 @@ import {
   formatDistance,
   type RadiusCheckResult,
 } from '@/features/location/utils/geo';
-import { LeaveRequestSheet } from '@/features/praktikan/components/leave-request-sheet';
+import {
+  subscribeLaboratoryById,
+  type LaboratoryLocation,
+} from '@/features/assistant/services/laboratory-service';
 import {
   PraktikanEmptyState,
   PraktikanErrorState,
   PraktikanInlineErrorBanner,
   PraktikanLoadingState,
 } from '@/features/praktikan/components/praktikan-state-view';
-import { usePraktikanLeaveRequests } from '@/features/praktikan/hooks/use-praktikan-leave-requests';
 import { useSessionAttendance } from '@/features/praktikan/hooks/use-session-attendance';
+import { subscribeMyLeaveRequestForSession } from '@/features/praktikan/services/praktikan-leave-requests';
 import { subscribeSessionById } from '@/features/praktikan/services/praktikan-sessions';
-import type { PraktikanSession } from '@/features/praktikan/types';
-import { BackLink, Chip, classColor, MetaLine, Tile, UI } from '@/features/praktikan/ui/praktikan-ui';
+import {
+  BackLink,
+  Chip,
+  classColor,
+  MetaLine,
+  Tile,
+  UI,
+} from '@/features/praktikan/ui/praktikan-ui';
+import type {
+  LeaveRequestStatus,
+  PraktikanSession,
+} from '@/features/praktikan/types';
 import {
   formatAttendanceTimeWIB,
   formatMeetingTitle,
 } from '@/features/praktikan/utils/format';
-import { showLeaveSubmitSuccessAlert } from '@/features/praktikan/utils/leave-feedback';
 import { formatClock, formatSessionDate } from '@/utils/session-time';
-import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
 import { isPraktikanRole } from '@/types/user';
 
 /** Lokasi yang lebih tua dari ini diambil ulang sebelum presensi dikirim. */
 const LOCATION_MAX_AGE_MS = 60_000;
 
 /**
- * Halaman presensi berbasis lokasi, terpisah dari Detail Sesi (FR-01 s.d. FR-08).
+ * Halaman presensi berbasis lokasi, terpisah dari Detail Sesi.
  */
-const LEAVE_STATUS_TEXT: Record<'menunggu' | 'diterima' | 'ditolak', string> = {
-  menunggu: 'menunggu keputusan',
-  diterima: 'diterima',
-  ditolak: 'ditolak',
-};
-
 export default function AttendanceScreen() {
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
-  const trimmedId = (Array.isArray(sessionId) ? sessionId[0] : sessionId)?.trim() ?? '';
+  const trimmedId =
+    (Array.isArray(sessionId) ? sessionId[0] : sessionId)?.trim() ?? '';
+
   const { role, status: authStatus } = useAuth();
 
   if (authStatus === 'loading') {
-    return <PraktikanLoadingState fullScreen message="Memeriksa akun..." />;
+    return (
+      <PraktikanLoadingState
+        fullScreen
+        message="Memeriksa akun..."
+      />
+    );
   }
 
   if (!isPraktikanRole(role)) {
@@ -83,14 +91,31 @@ export default function AttendanceScreen() {
 }
 
 function AttendanceContent({ sessionId }: { sessionId: string }) {
+  const {
+    user,
+    status: authStatus,
+    loading: authLoading,
+  } = useAuth();
+
+  const uid = user?.uid?.trim() ?? '';
+
   const [session, setSession] = useState<PraktikanSession | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
+  const [leaveStatus, setLeaveStatus] =
+    useState<LeaveRequestStatus | null>(null);
+  const [leaveLoading, setLeaveLoading] = useState(true);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
+  const [leaveRetryNonce, setLeaveRetryNonce] = useState(0);
+
   const [lab, setLab] = useState<LaboratoryLocation | null>(null);
   const [labLoading, setLabLoading] = useState(false);
   const [labError, setLabError] = useState<string | null>(null);
+
+  const [successInfo, setSuccessInfo] =
+    useState<RadiusCheckResult | null>(null);
 
   const {
     attendance,
@@ -109,19 +134,9 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
     refresh: refreshLocation,
   } = useDeviceLocation();
 
-  // Pengajuan izin langsung dari halaman presensi.
-  const [leaveSheetVisible, setLeaveSheetVisible] = useState(false);
-  const {
-    leaveBySessionId,
-    submitting: leaveSubmitting,
-    submittingStep: leaveSubmittingStep,
-    submitError: leaveSubmitError,
-    submitLeaveRequest,
-    clearSubmitError: clearLeaveSubmitError,
-  } = usePraktikanLeaveRequests();
-
-  // Pemeriksaan lokasi berjalan otomatis sekali setiap halaman dibuka.
-  const autoLocated = useRef(false);
+  // ==========================================
+  // SESSION SUBSCRIPTION
+  // ==========================================
 
   useEffect(() => {
     if (!sessionId) {
@@ -133,6 +148,7 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
 
     setSessionLoading(true);
     setSessionError(null);
+
     const unsubscribe = subscribeSessionById(
       sessionId,
       (next) => {
@@ -145,8 +161,64 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
         setSessionLoading(false);
       },
     );
+
     return () => unsubscribe();
   }, [sessionId, retryNonce]);
+
+  // ==========================================
+  // LEAVE REQUEST SUBSCRIPTION
+  // ==========================================
+
+  useEffect(() => {
+    if (authLoading || authStatus === 'loading') {
+      setLeaveStatus(null);
+      setLeaveError(null);
+      setLeaveLoading(true);
+      return;
+    }
+
+    if (
+      authStatus !== 'authenticated' ||
+      !uid ||
+      !sessionId
+    ) {
+      setLeaveStatus(null);
+      setLeaveLoading(false);
+      setLeaveError('Sesi akun atau ID sesi tidak valid.');
+      return;
+    }
+
+    setLeaveStatus(null);
+    setLeaveLoading(true);
+    setLeaveError(null);
+
+    const unsubscribe = subscribeMyLeaveRequestForSession(
+      uid,
+      sessionId,
+      (request) => {
+        setLeaveStatus(request?.status ?? null);
+        setLeaveError(null);
+        setLeaveLoading(false);
+      },
+      (error) => {
+        setLeaveStatus(null);
+        setLeaveError(error.message);
+        setLeaveLoading(false);
+      },
+    );
+
+    return () => unsubscribe();
+  }, [
+    authLoading,
+    authStatus,
+    uid,
+    sessionId,
+    leaveRetryNonce,
+  ]);
+
+  // ==========================================
+  // LABORATORY SUBSCRIPTION
+  // ==========================================
 
   const labId = session?.labId ?? null;
 
@@ -160,7 +232,9 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
 
     setLabLoading(true);
     setLabError(null);
+
     let unsubscribe: () => void;
+
     try {
       unsubscribe = subscribeLaboratoryById(
         labId,
@@ -175,27 +249,30 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
         },
       );
     } catch (err) {
-      // labId sesi tidak termasuk 4 titik lokasi yang dikenal.
       setLab(null);
-      setLabError(err instanceof Error ? err.message : 'Titik lokasi sesi tidak valid.');
+      setLabError(
+        err instanceof Error
+          ? err.message
+          : 'Titik lokasi sesi tidak valid.',
+      );
       setLabLoading(false);
       return;
     }
+
     return () => unsubscribe();
   }, [labId, retryNonce]);
 
-  const sessionOpen = session?.status === 'dibuka';
-  const attended = attendance !== null;
-
-  useEffect(() => {
-    if (autoLocated.current) return;
-    if (!sessionOpen || attended || attendanceLoading || !lab) return;
-    autoLocated.current = true;
-    void refreshLocation();
-  }, [sessionOpen, attended, attendanceLoading, lab, refreshLocation]);
+  // ==========================================
+  // SESSION LOADING STATE
+  // ==========================================
 
   if (sessionLoading && !session) {
-    return <PraktikanLoadingState fullScreen message="Memuat informasi sesi..." />;
+    return (
+      <PraktikanLoadingState
+        fullScreen
+        message="Memuat informasi sesi..."
+      />
+    );
   }
 
   if (!session) {
@@ -221,93 +298,122 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
     );
   }
 
+  // ==========================================
+  // ATTENDANCE VALIDATION
+  // ==========================================
+
   const radiusCheck: RadiusCheckResult | null =
-    coords && lab ? checkWithinRadius(coords, lab, lab.radius) : null;
+    coords && lab
+      ? checkWithinRadius(coords, lab, lab.radius)
+      : null;
 
   const isOpen = session.status === 'dibuka';
   const alreadyAttended = attendance !== null;
   const labReady = lab !== null;
+
+  const isLeaveStatusReady =
+    !leaveLoading && !leaveError;
+
+  const hasApprovedLeave =
+    leaveStatus === 'diterima';
+
   const canSubmit =
     isOpen &&
     !alreadyAttended &&
     !attendanceLoading &&
+    isLeaveStatusReady &&
+    !hasApprovedLeave &&
     labReady &&
     radiusCheck?.withinRadius === true &&
     !submitting &&
     !locating;
 
-  // Izin yang sudah diajukan untuk sesi ini (satu pengajuan per sesi).
-  const sessionLeave = leaveBySessionId[session.id] ?? null;
-  const leaveInfo = sessionLeave ? (
-    <Pressable
-      accessibilityRole="button"
-      onPress={() => router.push({ pathname: '/session/[id]', params: { id: session.id } })}
-      style={({ pressed }) => [styles.leaveInfo, pressed && styles.pressed]}
-    >
-      <Text style={styles.leaveInfoText}>
-        Izin sudah diajukan ({LEAVE_STATUS_TEXT[sessionLeave.status]}). Lihat detail
-      </Text>
-    </Pressable>
-  ) : null;
-
-  const leaveButton = sessionLeave ? null : (
-    <Pressable
-      accessibilityRole="button"
-      disabled={submitting || leaveSubmitting}
-      onPress={() => {
-        clearLeaveSubmitError();
-        setLeaveSheetVisible(true);
-      }}
-      style={({ pressed }) => [
-        styles.secondaryButton,
-        styles.flexButton,
-        pressed && styles.pressed,
-      ]}
-    >
-      <Text style={styles.secondaryButtonText}>Ajukan Izin</Text>
-    </Pressable>
-  );
-
   async function handleSubmit() {
     if (!canSubmit || !coords) return;
+
     clearError();
 
     let location: DeviceCoordinates | null = coords;
+
     if (Date.now() - coords.timestamp > LOCATION_MAX_AGE_MS) {
       location = await refreshLocation();
+
       if (!location) return;
     }
 
-    await submitAttendance(location);
+    const result = await submitAttendance(location);
+
+    if (result) {
+      setSuccessInfo(result.check);
+    }
   }
+
+  // ==========================================
+  // RENDER
+  // ==========================================
 
   return (
     <ScreenShell scroll>
-      <BackLink label="Kembali" onPress={() => router.back()} />
+      <BackLink
+        label="Kembali"
+        onPress={() => router.back()}
+      />
 
       <Tile color={classColor(session.classId ?? session.practicumName)}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.title}>{session.practicumName}</Text>
-          <Chip
-            label={isOpen ? 'Berlangsung' : session.status === 'ditutup' ? 'Sesi Selesai' : 'Belum Dibuka'}
-            tone={isOpen ? 'solid' : 'neutral'}
-          />
-        </View>
-        <Text style={styles.heroModule}>{formatMeetingTitle(session.moduleTitle)}</Text>
+        <Chip
+          label={
+            isOpen
+              ? 'Presensi dibuka'
+              : session.status === 'ditutup'
+                ? 'Sesi selesai'
+                : 'Belum dibuka'
+          }
+          tone={isOpen ? 'solid' : 'neutral'}
+        />
+
+        <Text style={styles.title}>
+          {session.practicumName}
+        </Text>
+
+        <Text style={styles.heroModule}>
+          {formatMeetingTitle(session.moduleTitle)}
+        </Text>
+
         <View style={styles.heroMeta}>
           {session.waktuMulai ? (
             <>
-              <MetaLine icon="date" textStyle={styles.heroMetaText}>{formatSessionDate(session.waktuMulai)}</MetaLine>
+              <MetaLine
+                icon="date"
+                textStyle={styles.heroMetaText}
+              >
+                {formatSessionDate(session.waktuMulai)}
+              </MetaLine>
+
               {session.waktuSelesai ? (
-                <MetaLine icon="time" textStyle={styles.heroMetaText}>
-                  {formatClock(session.waktuMulai)} - {formatClock(session.waktuSelesai)} WIB
+                <MetaLine
+                  icon="time"
+                  textStyle={styles.heroMetaText}
+                >
+                  {formatClock(session.waktuMulai)} -{' '}
+                  {formatClock(session.waktuSelesai)} WIB
                 </MetaLine>
               ) : null}
             </>
           ) : (
-            <MetaLine icon="time" textStyle={styles.heroMetaText}>{session.scheduleTime}</MetaLine>
+            <MetaLine
+              icon="time"
+              textStyle={styles.heroMetaText}
+            >
+              {session.scheduleTime}
+            </MetaLine>
           )}
-          <MetaLine icon="place" textStyle={styles.heroMetaText}>{session.classRoom}</MetaLine>
+
+          <MetaLine
+            icon="place"
+            textStyle={styles.heroMetaText}
+          >
+            {session.classRoom}
+          </MetaLine>
         </View>
       </Tile>
 
@@ -319,18 +425,76 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
         />
       ) : null}
 
+      <View style={styles.card}>
+        <Info
+          label="Titik Lokasi Presensi"
+          value={
+            !labId
+              ? 'Belum diatur Asisten'
+              : labLoading
+                ? 'Memuat...'
+                : lab
+                  ? `${lab.name} · radius ${formatDistance(lab.radius)}`
+                  : 'Koordinat belum diatur Asisten'
+          }
+          last
+        />
+      </View>
+
       <StatusNotice
         isOpen={isOpen}
         status={session.status}
         alreadyAttended={alreadyAttended}
-        attendanceTime={formatAttendanceTimeWIB(attendance?.waktu ?? null)}
+        attendanceTime={formatAttendanceTimeWIB(
+          attendance?.waktu ?? null,
+        )}
+        attendanceDistance={
+          successInfo?.distance ?? attendance?.jarak ?? null
+        }
         labMissing={!labId || (!labLoading && !lab)}
         labError={labError}
       />
 
-      {isOpen && !alreadyAttended && labReady ? (
+      {/* STATUS PENGAJUAN IZIN */}
+
+      {leaveLoading ? (
+        <Notice
+          tone="neutral"
+          title="Memeriksa Status Izin"
+        >
+          Sedang memeriksa pengajuan izin untuk sesi ini.
+        </Notice>
+      ) : null}
+
+      {leaveError ? (
+        <PraktikanInlineErrorBanner
+          title="Status Izin Gagal Dimuat"
+          message={leaveError}
+          onRetry={() => setLeaveRetryNonce((n) => n + 1)}
+          retryLabel="Coba Lagi"
+        />
+      ) : null}
+
+      {hasApprovedLeave && !leaveLoading && !leaveError ? (
+        <Notice
+          tone="success"
+          title="Izin Diterima"
+        >
+          Pengajuan izin untuk sesi ini telah diterima. Kamu tidak perlu melakukan presensi.
+        </Notice>
+      ) : null}
+
+      {/* PEMERIKSAAN LOKASI DAN PENGIRIMAN PRESENSI */}
+
+      {isOpen &&
+      !alreadyAttended &&
+      labReady &&
+      isLeaveStatusReady &&
+      !hasApprovedLeave ? (
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Pemeriksaan Lokasi</Text>
+          <Text style={styles.sectionTitle}>
+            Pemeriksaan Lokasi
+          </Text>
 
           <LocationResult
             locating={locating}
@@ -351,12 +515,11 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
             ]}
           >
             <Text style={styles.secondaryButtonText}>
-              {coords || locationError ? 'Periksa Ulang Lokasi' : 'Periksa Lokasi Saya'}
+              {coords || locationError
+                ? 'Periksa Ulang Lokasi'
+                : 'Periksa Lokasi Saya'}
             </Text>
           </Pressable>
-
-          <View style={styles.actionRow}>
-            {leaveButton}
 
           <Pressable
             accessibilityRole="button"
@@ -365,7 +528,6 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
             onPress={() => void handleSubmit()}
             style={({ pressed }) => [
               styles.primaryButton,
-              styles.flexButton,
               !canSubmit && styles.primaryButtonDisabled,
               pressed && canSubmit && styles.pressed,
             ]}
@@ -383,7 +545,6 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
               </Text>
             )}
           </Pressable>
-          </View>
 
           {submitError ? (
             <PraktikanInlineErrorBanner
@@ -395,42 +556,14 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
             />
           ) : null}
         </View>
-      ) : !alreadyAttended ? (
-        leaveInfo ?? <View style={styles.actionRow}>{leaveButton}</View>
       ) : null}
-
-      {isOpen && !alreadyAttended && labReady && leaveInfo ? leaveInfo : null}
-
-      <LeaveRequestSheet
-        visible={leaveSheetVisible}
-        sessions={[session]}
-        preselectedSession={session}
-        attendanceBySessionId={attendance ? { [session.id]: attendance } : {}}
-        leaveBySessionId={leaveBySessionId}
-        submitting={leaveSubmitting}
-        submittingStep={leaveSubmittingStep}
-        error={leaveSubmitError}
-        attendanceError={null}
-        onRetryData={retryAttendance}
-        onClearError={clearLeaveSubmitError}
-        onCancel={() => {
-          if (!leaveSubmitting) {
-            clearLeaveSubmitError();
-            setLeaveSheetVisible(false);
-          }
-        }}
-        onSubmit={async (targetSessionId, alasan) => {
-          const outcome = await submitLeaveRequest({ sessionId: targetSessionId, alasan });
-          if (outcome.ok) {
-            setLeaveSheetVisible(false);
-            showLeaveSubmitSuccessAlert(outcome);
-          }
-          return outcome;
-        }}
-      />
     </ScreenShell>
   );
 }
+
+// ==========================================
+// SCREEN SHELL
+// ==========================================
 
 function ScreenShell({
   children,
@@ -442,20 +575,30 @@ function ScreenShell({
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" />
+
       {scroll ? (
-        <ScrollView contentContainerStyle={styles.content}>{children}</ScrollView>
+        <ScrollView contentContainerStyle={styles.content}>
+          {children}
+        </ScrollView>
       ) : (
-        <View style={styles.stateScreenPadding}>{children}</View>
+        <View style={styles.stateScreenPadding}>
+          {children}
+        </View>
       )}
     </SafeAreaView>
   );
 }
+
+// ==========================================
+// ATTENDANCE STATUS NOTICE
+// ==========================================
 
 function StatusNotice({
   isOpen,
   status,
   alreadyAttended,
   attendanceTime,
+  attendanceDistance,
   labMissing,
   labError,
 }: {
@@ -463,20 +606,37 @@ function StatusNotice({
   status: PraktikanSession['status'];
   alreadyAttended: boolean;
   attendanceTime: string | null;
+  attendanceDistance: number | null;
   labMissing: boolean;
   labError: string | null;
 }) {
   if (alreadyAttended) {
     return (
-      <Notice tone="success" title="Presensi Tercatat">
-        {attendanceTime ? `Kamu sudah presensi pada ${attendanceTime}.` : 'Kamu sudah presensi pada sesi ini.'}
+      <Notice
+        tone="success"
+        title="Presensi Tercatat"
+      >
+        {attendanceTime
+          ? `Kamu sudah presensi pada ${attendanceTime}.`
+          : 'Kamu sudah presensi pada sesi ini.'}
+
+        {attendanceDistance !== null
+          ? ` Jarak saat presensi: ${formatDistance(attendanceDistance)}.`
+          : ''}
       </Notice>
     );
   }
 
   if (!isOpen) {
     return (
-      <Notice tone="neutral" title={status === 'ditutup' ? 'Sesi Sudah Ditutup' : 'Sesi Belum Dibuka'}>
+      <Notice
+        tone="neutral"
+        title={
+          status === 'ditutup'
+            ? 'Sesi Sudah Ditutup'
+            : 'Sesi Belum Dibuka'
+        }
+      >
         {status === 'ditutup'
           ? 'Presensi tidak dapat dilakukan karena sesi sudah ditutup Asisten.'
           : 'Presensi dapat dilakukan setelah Asisten membuka sesi.'}
@@ -486,7 +646,10 @@ function StatusNotice({
 
   if (labError) {
     return (
-      <Notice tone="danger" title="Titik Lokasi Gagal Dimuat">
+      <Notice
+        tone="danger"
+        title="Titik Lokasi Gagal Dimuat"
+      >
         {labError}
       </Notice>
     );
@@ -494,15 +657,21 @@ function StatusNotice({
 
   if (labMissing) {
     return (
-      <Notice tone="warning" title="Lokasi Sesi Belum Diatur">
-        Asisten belum mengatur titik lokasi atau koordinatnya untuk sesi ini, sehingga presensi
-        belum dapat dilakukan.
+      <Notice
+        tone="warning"
+        title="Lokasi Sesi Belum Diatur"
+      >
+        Asisten belum mengatur titik lokasi atau koordinatnya untuk sesi ini, sehingga presensi belum dapat dilakukan.
       </Notice>
     );
   }
 
   return null;
 }
+
+// ==========================================
+// LOCATION RESULT
+// ==========================================
 
 function LocationResult({
   locating,
@@ -521,14 +690,19 @@ function LocationResult({
     return (
       <View style={[styles.notice, styles.noticeNeutral, styles.row]}>
         <ActivityIndicator color="#404040" />
-        <Text style={styles.noticeText}>Mengambil lokasi perangkat...</Text>
+        <Text style={styles.noticeText}>
+          Mengambil lokasi perangkat...
+        </Text>
       </View>
     );
   }
 
   if (errorMessage) {
     return (
-      <Notice tone="danger" title="Lokasi Tidak Dapat Diperoleh">
+      <Notice
+        tone="danger"
+        title="Lokasi Tidak Dapat Diperoleh"
+      >
         {errorMessage}
       </Notice>
     );
@@ -536,32 +710,51 @@ function LocationResult({
 
   if (!coords || !check || !lab) {
     return (
-      <Notice tone="neutral" title="Lokasi Belum Diperiksa">
-        Tekan &quot;Periksa Lokasi Saya&quot; untuk memastikan kamu berada di {lab?.name ?? 'lokasi sesi'}.
+      <Notice
+        tone="neutral"
+        title="Lokasi Belum Diperiksa"
+      >
+        Tekan "Periksa Lokasi Saya" untuk memastikan kamu berada di{' '}
+        {lab?.name ?? 'lokasi sesi'}.
       </Notice>
     );
   }
 
   const accuracyText =
-    coords.accuracy !== null ? ` Akurasi GPS ±${formatDistance(coords.accuracy)}.` : '';
+    coords.accuracy !== null
+      ? ` Akurasi GPS ±${formatDistance(coords.accuracy)}.`
+      : '';
+
   const mockedText = coords.mocked
     ? ' Perangkat terdeteksi memakai lokasi simulasi.'
     : '';
 
   return check.withinRadius ? (
-    <Notice tone="success" title="Di Dalam Radius">
+    <Notice
+      tone="success"
+      title="Di Dalam Radius"
+    >
       Kamu berada {formatDistance(check.distance)} dari {lab.name} (batas{' '}
-      {formatDistance(check.radius)}). Presensi dapat dikirim.{accuracyText}
+      {formatDistance(check.radius)}). Presensi dapat dikirim.
+      {accuracyText}
       {mockedText}
     </Notice>
   ) : (
-    <Notice tone="danger" title="Di Luar Radius">
+    <Notice
+      tone="danger"
+      title="Di Luar Radius"
+    >
       Kamu berada {formatDistance(check.distance)} dari {lab.name}, melebihi batas{' '}
-      {formatDistance(check.radius)}. Mendekatlah ke lokasi lalu periksa ulang.{accuracyText}
+      {formatDistance(check.radius)}. Mendekatlah ke lokasi lalu periksa ulang.
+      {accuracyText}
       {mockedText}
     </Notice>
   );
 }
+
+// ==========================================
+// NOTICE
+// ==========================================
 
 type NoticeTone = 'success' | 'danger' | 'warning' | 'neutral';
 
@@ -594,6 +787,7 @@ function Notice({
       >
         {title}
       </Text>
+
       <Text
         style={[
           styles.noticeText,
@@ -606,35 +800,34 @@ function Notice({
   );
 }
 
+// ==========================================
+// INFO
+// ==========================================
+
+function Info({
+  label,
+  value,
+  last = false,
+}: {
+  label: string;
+  value: string;
+  last?: boolean;
+}) {
+  return (
+    <View style={[styles.infoRow, last && styles.infoRowLast]}>
+      <Text style={styles.infoLabel}>{label}</Text>
+      <Text style={styles.infoValue}>{value}</Text>
+    </View>
+  );
+}
+
+// ==========================================
+// STYLES
+// ==========================================
 
 const styles = StyleSheet.create({
-  cardHeader: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: 10,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  flexButton: {
-    flex: 1,
-  },
-  leaveInfo: {
-    backgroundColor: '#FFFFFF',
-    borderColor: BORDER_COLOR,
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 14,
-  },
-  leaveInfoText: {
-    fontFamily: FONT.semibold,
-    color: '#111014',
-    fontSize: 13,
-    textAlign: 'center',
-  },
   safeArea: {
-    backgroundColor: PAGE_BG,
+    backgroundColor: '#FFFFFF',
     flex: 1,
   },
   content: {
@@ -663,12 +856,38 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   title: {
-    flex: 1,
     fontFamily: FONT.extrabold,
     color: UI.onColor,
-    fontSize: 22,
+    fontSize: 26,
     letterSpacing: -0.5,
-      lineHeight: 27,
+    lineHeight: 30,
+  },
+  card: {
+    backgroundColor: UI.page,
+    borderColor: UI.border,
+    borderWidth: 1,
+    borderRadius: UI.radiusCard,
+    paddingHorizontal: 18,
+  },
+  infoRow: {
+    borderBottomColor: '#E5E5E5',
+    borderBottomWidth: 1,
+    gap: 5,
+    paddingVertical: 14,
+  },
+  infoRowLast: {
+    borderBottomWidth: 0,
+  },
+  infoLabel: {
+    fontFamily: FONT.semibold,
+    color: '#666666',
+    fontSize: 12,
+  },
+  infoValue: {
+    fontFamily: FONT.semibold,
+    color: '#000000',
+    fontSize: 14,
+    lineHeight: 20,
   },
   section: {
     gap: 12,
@@ -689,7 +908,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
   },
-  // Sukses = oranye; gagal & peringatan = merah (teks putih); netral = putih bergaris.
   noticeSuccess: {
     backgroundColor: UI.accent,
     borderColor: UI.accent,
@@ -703,8 +921,8 @@ const styles = StyleSheet.create({
     borderColor: UI.danger,
   },
   noticeNeutral: {
-    backgroundColor: UI.card,
-    borderColor: BORDER_COLOR,
+    backgroundColor: UI.page,
+    borderColor: UI.border,
   },
   noticeTitle: {
     fontFamily: FONT.extrabold,

@@ -11,23 +11,23 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import Svg, { Path } from 'react-native-svg';
 
 import AssistantHeader from '@/components/common/AssistantHeader';
 
 import { useAuth } from '@/context/AuthContext';
-import { isAslabRole, isAssistantRole } from '@/types/user';
 
 import { SessionTile } from '@/components/common/session-schedule';
 import AttendanceStats from '@/features/assistant/components/attendance-stats';
 import { NO_EXCUSED, useExcusedBySession } from '@/features/assistant/hooks/use-session-attendance';
 
 import {
-  subscribeSchedules,
+  subscribeSchedulesByLabIds,
   type PracticumSchedule,
 } from '@/features/assistant/services/schedule-service';
 
@@ -38,7 +38,7 @@ import {
   createSession,
   deleteSession,
   openSession,
-  subscribeSessions,
+  subscribeSessionsByLabIds,
   updateSession,
   type SessionInput,
   type SessionRecord,
@@ -54,16 +54,14 @@ import { useTabBottomSpace } from '@/components/common/tab-screen';
 import { FONT } from '@/constants/fonts';
 import { useClassCodes } from '@/features/assistant/hooks/use-class-codes';
 import {
-  ensureDefaultLaboratories,
-  subscribeLaboratories,
-  type LaboratoryLocation,
-} from '@/features/assistant/services/laboratory-service';
+  subscribeAsprakLabIds,
+  subscribeAsprakLaboratories,
+  type AsprakLaboratory,
+} from '@/features/assistant/services/lab-access-service';
 import { withClassCode } from '@/features/assistant/utils/class-label';
 import { IconButton, IconButtonRow } from '@/components/common/IconButton';
 import { withNotificationNote } from '@/features/notifications/utils/dispatch-message';
-import FramedTextInput from '@/components/common/FramedTextInput';
-import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
-import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
+import { isAsprakRole } from '@/types/user';
 
 
 // ==========================================
@@ -104,7 +102,7 @@ function createEmptyForm(): SessionForm {
 
 function findMatchingLaboratoryId(
   locationText: string | undefined,
-  laboratories: LaboratoryLocation[],
+  laboratories: AsprakLaboratory[],
 ): string {
   const normalized = locationText?.trim().toLowerCase() ?? '';
   if (!normalized) return '';
@@ -168,16 +166,21 @@ const MODAL_SWAP_DELAY = 350;
 
 export default function AssistantSessionsScreen() {
   const bottomSpace = useTabBottomSpace(40);
-  const insets = useSafeAreaInsets();
-  // uid praktikan dengan izin diterima, per sesi (untuk kolom "Izin" di rekap).
-  const excusedBySession = useExcusedBySession(true);
-  const classCodes = useClassCodes();
   const { profile, loading: authLoading } = useAuth();
 
   // DATA FIRESTORE
   const [schedules, setSchedules] = useState<PracticumSchedule[]>([]);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
-  const [laboratories, setLaboratories] = useState<LaboratoryLocation[]>([]);
+  // UID praktikan dengan izin diterima, dibatasi pada sesi Asprak.
+  const sessionIds = sessions.map((session) => session.id);
+
+  const excusedBySession = useExcusedBySession(
+    sessionIds,
+    !authLoading && isAsprakRole(profile?.role),
+  );
+  const [laboratories, setLaboratories] = useState<AsprakLaboratory[]>([]);
+  const [asprakLabIds, setAsprakLabIds] = useState<string[]>([]);
+  const classCodes = useClassCodes(!authLoading, asprakLabIds);
 
   // LOADING
   const [loading, setLoading] = useState(true);
@@ -212,46 +215,65 @@ export default function AssistantSessionsScreen() {
   // ==========================================
 
   useEffect(() => {
-    if (authLoading) return;
-
-    if (!profile || !isAssistantRole(profile.role)) {
-      setLoading(false);
-      setError('Halaman ini hanya dapat diakses oleh Asisten.');
-      return;
-    }
-
+  if (authLoading || labsLoading) {
     setLoading(true);
-    setError('');
+    return;
+  }
 
-    const unsubscribeSchedules = subscribeSchedules(
-      (data) => {
-        setSchedules(data);
-      },
-      (firebaseError) => {
-        console.error('Gagal mengambil jadwal:', firebaseError);
-        setError('Gagal mengambil daftar jadwal.');
-        setLoading(false);
-      },
+  if (!profile || !isAsprakRole(profile.role)) {
+    setSchedules([]);
+    setSessions([]);
+    setLoading(false);
+    setError('Halaman ini hanya dapat diakses oleh Asisten.');
+    return;
+  }
+
+  if (asprakLabIds.length === 0) {
+    setSchedules([]);
+    setSessions([]);
+    setLoading(false);
+    setError(
+      'Akun Asprak belum memiliki keanggotaan laboratorium yang aktif.',
     );
+    return;
+  }
 
-    const unsubscribeSessions = subscribeSessions(
-      (data) => {
-        setSessions(data);
-        setLoading(false);
-        setError('');
-      },
-      (firebaseError) => {
-        console.error('Gagal mengambil sesi:', firebaseError);
-        setError('Gagal mengambil daftar sesi.');
-        setLoading(false);
-      },
-    );
+  setLoading(true);
+  setError('');
 
-    return () => {
-      unsubscribeSchedules();
-      unsubscribeSessions();
-    };
-  }, [profile, authLoading]);
+  const unsubscribeSchedules = subscribeSchedulesByLabIds(
+    asprakLabIds,
+    (data) => {
+      setSchedules(data);
+    },
+    (firebaseError) => {
+      console.error('Gagal mengambil jadwal:', firebaseError);
+      setError('Gagal mengambil daftar jadwal.');
+      setLoading(false);
+    },
+  );
+
+  // Sementara masih menggunakan listener lama.
+  // Listener sesi akan dibatasi berdasarkan labId pada langkah berikutnya.
+  const unsubscribeSessions = subscribeSessionsByLabIds(
+    asprakLabIds,
+    (data) => {
+      setSessions(data);
+      setLoading(false);
+      setError('');
+    },
+    (firebaseError) => {
+      console.error('Gagal mengambil sesi:', firebaseError);
+      setError('Gagal mengambil daftar sesi.');
+      setLoading(false);
+    },
+  );
+
+  return () => {
+    unsubscribeSchedules();
+    unsubscribeSessions();
+  };
+}, [profile, authLoading, asprakLabIds, labsLoading]);
 
   // ==========================================
   // MENGAMBIL LOKASI LABORATORIUM REAL-TIME
@@ -260,55 +282,82 @@ export default function AssistantSessionsScreen() {
   useEffect(() => {
     if (authLoading) return;
 
-    if (!profile || !isAssistantRole(profile.role)) {
+    if (!profile || !isAsprakRole(profile.role)) {
+      setAsprakLabIds([]);
       setLaboratories([]);
       setLabsLoading(false);
       return;
     }
 
     let active = true;
-    const canSeedLabs = isAslabRole(profile.role);
-    let seeding = canSeedLabs;
+    let unsubscribeLaboratories: (() => void) | undefined;
+
     setLabsLoading(true);
     setLabsError('');
 
-    const unsubscribeLaboratories = subscribeLaboratories(
-      (data) => {
+    const unsubscribeMemberships = subscribeAsprakLabIds(
+      profile.uid,
+      (labIds) => {
         if (!active) return;
-        setLaboratories(data);
-        if (!seeding || data.length > 0) {
+
+        setAsprakLabIds(labIds);
+
+        unsubscribeLaboratories?.();
+        unsubscribeLaboratories = undefined;
+
+        if (labIds.length === 0) {
+          setLaboratories([]);
           setLabsLoading(false);
+          setLabsError(
+            'Akun Asprak belum memiliki keanggotaan laboratorium yang aktif.',
+          );
+          return;
         }
+
+        setLabsLoading(true);
+        setLabsError('');
+
+        unsubscribeLaboratories = subscribeAsprakLaboratories(
+          labIds,
+          (data) => {
+            if (!active) return;
+
+            setLaboratories(data);
+            setLabsLoading(false);
+            setLabsError('');
+          },
+          (firebaseError) => {
+            if (!active) return;
+
+            console.error(
+              'Gagal mengambil laboratorium Asprak:',
+              firebaseError,
+            );
+
+            setLabsError(firebaseError.message);
+            setLabsLoading(false);
+          },
+        );
       },
       (firebaseError) => {
         if (!active) return;
+
+        console.error(
+          'Gagal mengambil keanggotaan Asprak:',
+          firebaseError,
+        );
+
+        setAsprakLabIds([]);
+        setLaboratories([]);
         setLabsError(firebaseError.message);
         setLabsLoading(false);
       },
     );
 
-    if (canSeedLabs) {
-      ensureDefaultLaboratories()
-        .then(() => {
-          if (!active) return;
-          seeding = false;
-          setLabsLoading(false);
-        })
-        .catch((seedError: unknown) => {
-          if (!active) return;
-          seeding = false;
-          setLabsLoading(false);
-          setLabsError(
-            seedError instanceof Error
-              ? seedError.message
-              : 'Gagal memuat daftar lokasi laboratorium.',
-          );
-        });
-    }
-
     return () => {
       active = false;
-      unsubscribeLaboratories();
+      unsubscribeMemberships();
+      unsubscribeLaboratories?.();
     };
   }, [profile, authLoading, labRetryNonce]);
 
@@ -408,9 +457,7 @@ export default function AssistantSessionsScreen() {
       return;
     }
 
-    const hasStoredLab = Boolean(
-      item.labId && laboratories.some((lab) => lab.id === item.labId),
-    );
+    const hasStoredLab = Boolean(item.labId?.trim());
     const resolvedLabId = hasStoredLab
       ? (item.labId as string)
       : findMatchingLaboratoryId(item.labName ?? item.classRoom, laboratories);
@@ -654,8 +701,11 @@ export default function AssistantSessionsScreen() {
       ? laboratories.find((lab) => lab.id === item.labId)
       : undefined;
     const baseLocation = linkedLab?.name || item.labName || item.classRoom || '-';
-    const locationDisplay =
-      linkedLab || item.labId ? baseLocation : `${baseLocation} (Belum ditautkan ke titik lab)`;
+    const locationDisplay = linkedLab
+      ? `${baseLocation} (Radius ${linkedLab.radius} m)`
+      : item.labId
+        ? baseLocation
+        : `${baseLocation} (Belum ditautkan ke titik lab)`;
 
     const chip =
       item.status === 'dibuka'
@@ -746,7 +796,7 @@ export default function AssistantSessionsScreen() {
     );
   }
 
-  if (!profile || !isAssistantRole(profile.role)) {
+  if (!profile || !isAsprakRole(profile.role)) {
     return (
       <SafeAreaView style={styles.centered} edges={['top']}>
         <Text style={styles.emptyTitle}>
@@ -897,12 +947,8 @@ export default function AssistantSessionsScreen() {
             disabled={saving}
           />
 
-          <View
-            style={[styles.modalContainer, { paddingBottom: Math.max(insets.bottom, 12) + 12 }]}
-          >
+          <View style={styles.modalContainer}>
             <ScrollView
-              style={styles.modalScroll}
-              contentContainerStyle={styles.modalScrollContent}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
@@ -989,8 +1035,10 @@ export default function AssistantSessionsScreen() {
                 Modul / Materi
               </Text>
 
-              <FramedTextInput
+              <TextInput
+                style={[styles.input, styles.inputSingle]}
                 placeholder="Contoh: Modul 3: Regresi Linear"
+                placeholderTextColor="#8E8E93"
                 value={form.moduleTitle}
                 onChangeText={(value) => {
                   setForm((previous) => ({
@@ -1128,8 +1176,10 @@ export default function AssistantSessionsScreen() {
                 </Text>
               </Text>
 
-              <FramedTextInput
+              <TextInput
+                style={styles.input}
                 placeholder="Contoh: Praktikan wajib membawa laptop."
+                placeholderTextColor="#8E8E93"
                 value={form.sessionNote}
                 onChangeText={(value) => {
                   setForm((previous) => ({
@@ -1141,13 +1191,10 @@ export default function AssistantSessionsScreen() {
                 }}
                 multiline
                 numberOfLines={3}
+                textAlignVertical="top"
                 editable={!saving}
               />
 
-            </ScrollView>
-
-            {/* BAGIAN BAWAH TETAP: pesan error + Batal / Simpan */}
-            <View style={styles.modalFooter}>
               {/* ERROR FORM */}
               {modalError ? (
                 <Text style={styles.modalError}>
@@ -1184,7 +1231,8 @@ export default function AssistantSessionsScreen() {
                   )}
                 </Pressable>
               </View>
-            </View>
+
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -1289,7 +1337,7 @@ const styles = StyleSheet.create({
   // HALAMAN UTAMA
   safeArea: {
     flex: 1,
-    backgroundColor: PAGE_BG,
+    backgroundColor: '#FFFFFF',
   },
 
   content: {
@@ -1318,7 +1366,7 @@ const styles = StyleSheet.create({
 
   centered: {
     alignItems: 'center',
-    backgroundColor: PAGE_BG,
+    backgroundColor: '#FFFFFF',
     flex: 1,
     justifyContent: 'center',
     padding: 25,
@@ -1467,13 +1515,19 @@ const styles = StyleSheet.create({
 
   // KONDISI KOSONG
   emptyCard: {
-    ...EMPTY_CARD,
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
     marginHorizontal: 20,
+    padding: 20,
+    gap: 9,
+    borderColor: '#8E8E93',
+    borderWidth: 1,
   },
 
   emptyIcon: {
     alignItems: 'center',
-    backgroundColor: '#F2F4F5',
+    backgroundColor: '#FFFFFF',
     borderRadius: 25,
     height: 50,
     justifyContent: 'center',
@@ -1482,11 +1536,18 @@ const styles = StyleSheet.create({
   },
 
   emptyTitle: {
-    ...EMPTY_TITLE,
+    fontFamily: FONT.extrabold,
+    color: '#111014',
+    fontSize: 16,
   },
 
   emptyText: {
-    ...EMPTY_TEXT,
+    fontFamily: FONT.regular,
+    color: '#5F5F66',
+    fontSize: 13,
+    lineHeight: 20,
+    marginTop: 4,
+    textAlign: 'center',
   },
 
   // ==========================================
@@ -1494,18 +1555,18 @@ const styles = StyleSheet.create({
   // ==========================================
 
   modalOverlay: {
+    alignItems: 'center',
     backgroundColor: 'rgba(0,0,0,0.55)',
     flex: 1,
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
+    padding: 20,
   },
 
   modalContainer: {
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: '92%',
-    paddingHorizontal: 21,
-    paddingTop: 12,
+    borderRadius: 23,
+    maxHeight: '90%',
+    padding: 21,
     width: '100%',
   },
 
@@ -1530,7 +1591,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   modalDeleteButton: {
-    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     borderColor: '#E00000',
     borderRadius: 10,
@@ -1599,7 +1659,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     padding: 14,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 
@@ -1638,7 +1698,22 @@ const styles = StyleSheet.create({
   },
 
   // INPUT
+  input: {
+    fontFamily: FONT.regular,
+    backgroundColor: '#FFFFFF',
+    borderColor: '#8E8E93',
+    borderRadius: 11,
+    borderWidth: 1,
+    color: '#111014',
+    fontSize: 14,
+    minHeight: 90,
+    paddingHorizontal: 12,
+    paddingVertical: 13,
+  },
 
+  inputSingle: {
+    minHeight: 48,
+  },
 
   modalError: {
     fontFamily: FONT.regular,
@@ -1649,24 +1724,11 @@ const styles = StyleSheet.create({
   },
 
   // TOMBOL MODAL
-  modalScroll: {
-    // Bisa menyusut supaya bagian bawah (tombol) tetap terlihat.
-    flexShrink: 1,
-  },
-  modalScrollContent: {
-    paddingBottom: 16,
-  },
-  modalFooter: {
-    borderTopColor: BORDER_COLOR,
-    borderTopWidth: 1,
-    gap: 10,
-    marginHorizontal: -21,
-    paddingHorizontal: 21,
-    paddingTop: 12,
-  },
   modalActions: {
     flexDirection: 'row',
     gap: 10,
+    marginTop: 20,
+    marginBottom: 5,
   },
 
   cancelButton: {
@@ -1675,7 +1737,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     flex: 1,
     padding: 13,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 
@@ -1739,7 +1801,7 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     gap: 5,
     padding: 13,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 
@@ -1768,7 +1830,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     paddingVertical: 14,
-    borderColor: BORDER_COLOR,
+    borderColor: '#8E8E93',
     borderWidth: 1,
   },
 

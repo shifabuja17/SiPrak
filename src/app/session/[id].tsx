@@ -220,8 +220,11 @@ function PraktikanSessionDetail({
 
         <SessionHero session={session} />
 
-        {/* Sesi dengan pengajuan izin tidak perlu tombol presensi. */}
-        {sessionLeave ? null : <PraktikanAttendanceSection session={session} />}
+        <PraktikanAttendanceSection
+          session={session}
+          leaveStatus={sessionLeave?.status ?? null}
+          leaveStatusLoading={leaveLoading}
+        />
 
         {sessionLeave ? (
           <View style={styles.leaveSectionStack}>

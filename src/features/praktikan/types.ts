@@ -79,12 +79,40 @@ export interface SessionAttendanceDoc {
   longitude?: number;
   /** Jarak ke titik lokasi saat presensi, dalam meter. */
   jarak?: number;
+  isLate?: boolean;
+  gracePeriodMenit?: number;
 }
 
 /**
  * Status pengajuan izin Praktikan di koleksi `leaveRequests/{requestId}` sesuai `firestore.rules`.
  */
 export type LeaveRequestStatus = 'menunggu' | 'diterima' | 'ditolak';
+
+/**
+ * Label sentimen yang dihasilkan model EDOM.
+ */
+export type LeaveAiSentiment = 'positif' | 'netral' | 'negatif';
+
+/**
+ * Status ketersediaan analisis sentimen.
+ */
+export type LeaveAiAnalysisStatus = 'berhasil' | 'tidak_tersedia';
+
+/**
+ * Hasil analisis sentimen alasan izin.
+ * Model dapat mengembalikan null jika teks tidak dikenali atau terjadi kegagalan.
+ */
+export type LeaveAiSentimentResult =
+  | {
+      ok: true;
+      sentiment: LeaveAiSentiment;
+      reason: null;
+    }
+  | {
+      ok: false;
+      sentiment: null;
+      reason: string;
+    };
 
 /**
  * Dokumen pengajuan izin pada koleksi `leaveRequests/{sessionId}_{uid}`.
@@ -96,6 +124,10 @@ export interface LeaveRequestDoc {
   sessionId: string;
   alasan: string;
   kategoriAI: string | null;
+  /** Hasil analisis sentimen. Null atau undefined untuk dokumen lama/tidak tersedia. */
+  sentimenAI?: LeaveAiSentiment | null;
+  /** Status analisis sentimen. Null atau undefined untuk dokumen lama. */
+  statusAnalisisAI?: LeaveAiAnalysisStatus | null;
   status: LeaveRequestStatus;
   createdAt: Date | null;
   reviewedBy?: string | null;
@@ -112,10 +144,12 @@ export interface SubmitLeaveRequestInput {
   nama: string;
   alasan: string;
   kategoriAI?: string | null;
+  sentimenAI?: LeaveAiSentiment | null;
+  statusAnalisisAI?: LeaveAiAnalysisStatus;
 }
 
 /**
- * Hasil klasifikasi kategori alasan izin oleh layanan AI eksternal (FR-16).
+ * Hasil klasifikasi kategori alasan izin oleh layanan AI eksternal.
  * Bersifat informasi pendukung dan tidak pernah menentukan keputusan izin.
  */
 export type LeaveAiClassificationResult =
@@ -123,11 +157,15 @@ export type LeaveAiClassificationResult =
   | { ok: false; category: null; reason: string };
 
 /**
- * Ringkasan hasil pengiriman pengajuan izin termasuk status klasifikasi AI (NFR-06).
+ * Ringkasan hasil pengiriman pengajuan izin termasuk status klasifikasi AI.
  */
 export interface SubmitLeaveRequestOutcome {
   ok: boolean;
   aiClassified: boolean;
   kategoriAI: string | null;
   aiWarning: string | null;
+  /** Menandakan apakah analisis sentimen berhasil dilakukan. */
+  sentimentAnalyzed?: boolean;
+  sentimenAI?: LeaveAiSentiment | null;
+  sentimentWarning?: string | null;
 }

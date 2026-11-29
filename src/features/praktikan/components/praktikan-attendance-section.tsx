@@ -7,11 +7,14 @@ import {
   View,
 } from 'react-native';
 
+import { FONT } from '@/constants/fonts';
 import { PraktikanInlineErrorBanner } from '@/features/praktikan/components/praktikan-state-view';
 import { useSessionAttendance } from '@/features/praktikan/hooks/use-session-attendance';
-import type { PraktikanSession } from '@/features/praktikan/types';
+import type {
+  LeaveRequestStatus,
+  PraktikanSession,
+} from '@/features/praktikan/types';
 import { formatAttendanceTimeWIB } from '@/features/praktikan/utils/format';
-import { FONT } from '@/constants/fonts';
 
 type ButtonVariant = 'ACTIVE' | 'DISABLED' | 'SUCCESS';
 
@@ -23,14 +26,18 @@ interface ButtonState {
 
 interface PraktikanAttendanceSectionProps {
   session: PraktikanSession;
+  leaveStatus: LeaveRequestStatus | null;
+  leaveStatusLoading: boolean;
 }
 
 /**
  * Ringkasan status presensi di Detail Sesi. Presensi sendiri dilakukan di halaman
- * terpisah `/attendance/[sessionId]` yang memeriksa lokasi (Sprint 3 FR-01).
+ * terpisah `/attendance/[sessionId]` yang memeriksa lokasi.
  */
 export default function PraktikanAttendanceSection({
   session,
+  leaveStatus,
+  leaveStatusLoading,
 }: PraktikanAttendanceSectionProps) {
   const {
     attendance,
@@ -40,9 +47,12 @@ export default function PraktikanAttendanceSection({
     retry,
   } = useSessionAttendance(session.id);
 
+  const isCheckingStatus = loading || leaveStatusLoading;
+
   function getButtonState(): ButtonState {
     if (attendance !== null) {
       const formattedTime = formatAttendanceTimeWIB(attendance.waktu);
+
       return {
         label: formattedTime
           ? `Anda Sudah Presensi pada ${formattedTime}`
@@ -52,10 +62,18 @@ export default function PraktikanAttendanceSection({
       };
     }
 
-    if (loading) {
+    if (isCheckingStatus) {
       return {
-        label: 'Memeriksa status presensi...',
+        label: 'Memeriksa status izin dan presensi...',
         variant: 'DISABLED',
+        disabled: true,
+      };
+    }
+
+    if (leaveStatus === 'diterima') {
+      return {
+        label: 'Izin Diterima - Tidak Perlu Presensi',
+        variant: 'SUCCESS',
         disabled: true,
       };
     }
@@ -88,7 +106,9 @@ export default function PraktikanAttendanceSection({
 
   function handleOpenAttendance() {
     if (buttonState.disabled) return;
+
     clearError();
+
     router.push({
       pathname: '/attendance/[sessionId]',
       params: { sessionId: session.id },
@@ -110,7 +130,7 @@ export default function PraktikanAttendanceSection({
           pressed && isInteractive && styles.pressed,
         ]}
       >
-        {loading ? (
+        {isCheckingStatus ? (
           <View style={styles.buttonLoadingRow}>
             <ActivityIndicator
               size="small"
@@ -119,9 +139,7 @@ export default function PraktikanAttendanceSection({
             <Text
               style={[
                 styles.buttonText,
-                buttonState.variant === 'ACTIVE'
-                  ? styles.buttonTextActive
-                  : styles.buttonTextDisabled,
+                styles.buttonTextDisabled,
               ]}
             >
               {buttonState.label}
@@ -150,7 +168,6 @@ export default function PraktikanAttendanceSection({
           onDismiss={clearError}
         />
       ) : null}
-
     </View>
   );
 }
