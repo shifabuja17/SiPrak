@@ -426,13 +426,14 @@ export async function reviewLeaveRequest(
     // dapat digunakan untuk memenuhi kondisi ini.
     if (status === 'diterima' && attendanceSnapshot.exists()) {
       const attendanceData = attendanceSnapshot.data();
-
+      const attendanceStatus = attendanceData.status ?? 'hadir';
       if (
         attendanceData.uid !== uid ||
-        attendanceData.isLate !== true
+        attendanceData.isLate !== true ||
+        attendanceStatus !== 'hadir'
       ) {
         throw new Error(
-          'Pengajuan izin tidak dapat diterima karena presensi yang sudah tercatat bukan presensi terlambat.',
+          'Pengajuan izin tidak dapat diterima karena presensi bukan presensi terlambat yang masih valid.',
         );
       }
     }
