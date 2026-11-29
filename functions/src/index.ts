@@ -463,23 +463,176 @@ export const createFineForLateAttendance = onDocumentCreated(
   },
 );
 
+// ==========================================
+// PEMBEBASAN DENDA KARENA KOREKSI PRESENSI
+// ==========================================
+
+/**
+ * Trigger ketika Asprak mengoreksi presensi menjadi tidak hadir.
+ *
+ * Denda yang belum dibayar atau sudah gagal/kedaluwarsa
+ * dibebaskan. Transaksi aktif dan pembayaran lunas
+ * tidak diubah untuk menjaga konsistensi pembayaran.
+ */
+export const waiveFineAfterAttendanceCorrection = onDocumentUpdated(
+  {
+    document: "sessions/{sessionId}/attendance/{uid}",
+    retry: true,
+  },
+  async (event) => {
+    if (!event.data) return;
+
+    const beforeAttendance = event.data.before.data();
+    const afterAttendance = event.data.after.data();
+
+    const beforeStatus =
+      typeof beforeAttendance.status === "string"
+        ? beforeAttendance.status.trim().toLowerCase()
+        : "hadir";
+
+    const afterStatus =
+      typeof afterAttendance.status === "string"
+        ? afterAttendance.status.trim().toLowerCase()
+        : "hadir";
+
+    // Hanya proses perubahan menjadi tidak hadir.
+    if (
+      beforeStatus === "tidak_hadir" ||
+      afterStatus !== "tidak_hadir"
+    ) {
+      return;
+    }
+
+    const sessionId = event.params.sessionId;
+    const uid = event.params.uid;
+
+    const attendanceRef = event.data.after.ref;
+    const fineId = `${sessionId}_${uid}`;
+    const fineRef = db.collection("fines").doc(fineId);
+
+    const result = await db.runTransaction(async (transaction) => {
+      const [attendanceSnapshot, fineSnapshot] = await Promise.all([
+        transaction.get(attendanceRef),
+        transaction.get(fineRef),
+      ]);
+
+      if (!attendanceSnapshot.exists) {
+        return { status: "attendance-not-found" };
+      }
+
+      const attendance = attendanceSnapshot.data()!;
+
+      // Pastikan presensi masih tidak hadir.
+      if (attendance.status !== "tidak_hadir") {
+        return { status: "attendance-status-changed" };
+      }
+
+      // Pastikan perubahan berasal dari proses koreksi Asprak.
+      if (
+        typeof attendance.correctedBy !== "string" ||
+        !attendance.correctedBy.trim()
+      ) {
+        return { status: "not-an-assistant-correction" };
+      }
+
+      // Denda mungkin belum sempat dibuat oleh trigger presensi.
+      if (!fineSnapshot.exists) {
+        return { status: "fine-not-found" };
+      }
+
+      const fine = fineSnapshot.data()!;
+
+      const currentStatus =
+        typeof fine.status === "string"
+          ? fine.status.trim().toLowerCase()
+          : "";
+
+      // Mencegah pembebasan berulang.
+      if (
+        currentStatus === "dibebaskan" ||
+        currentStatus === "waived"
+      ) {
+        return { status: "already-waived" };
+      }
+
+      // Pertahankan transaksi yang sudah lunas.
+      if (["success", "paid", "lunas"].includes(currentStatus)) {
+        return {
+          status: "already-paid",
+          currentStatus,
+        };
+      }
+
+      // Jangan membebaskan transaksi yang masih aktif.
+      if (
+        currentStatus === "pending" ||
+        currentStatus === "menunggu"
+      ) {
+        return {
+          status: "active-payment",
+          currentStatus,
+        };
+      }
+
+      const waivableStatuses = [
+        "belum_dibayar",
+        "unpaid",
+        "failed",
+        "gagal",
+        "expired",
+        "kedaluwarsa",
+      ];
+
+      if (!waivableStatuses.includes(currentStatus)) {
+        return {
+          status: "unsupported-fine-status",
+          currentStatus,
+        };
+      }
+
+      transaction.update(fineRef, {
+        status: "dibebaskan",
+        waiverReason: "presensi_dikoreksi_tidak_hadir",
+        waivedBy: attendance.correctedBy.trim(),
+        waivedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      return {
+        status: "waived",
+        previousStatus: currentStatus,
+      };
+    });
+
+    if (result.status === "active-payment") {
+      console.warn(
+        "Denda tidak dibebaskan karena transaksi pembayaran masih aktif.",
+        {
+          fineId,
+          currentStatus: result.currentStatus,
+        },
+      );
+    }
+  },
+);
 
 // ==========================================
 // PEMBEBASAN DENDA KARENA IZIN DITERIMA
 // ==========================================
 
 /**
- * Trigger ketika status pengajuan izin diperbarui menjadi diterima.
+ * Trigger ketika pengajuan izin berubah menjadi diterima.
  *
- * Path:
- * leaveRequests/{requestId}
+ * Tagihan yang aman dibebaskan:
+ * - belum_dibayar
+ * - failed
+ * - expired
  *
- * Alur:
- * 1. Memastikan status berubah menjadi diterima.
- * 2. Membaca kembali dokumen izin dan tagihan denda.
- * 3. Memastikan izin masih berstatus diterima.
- * 4. Membebaskan tagihan jika masih belum dibayar.
- * 5. Mempertahankan tagihan yang sudah dibayar atau diproses.
+ * Tagihan dengan transaksi aktif (pending) tidak diubah karena
+ * transaksi Midtrans masih mungkin diselesaikan.
+ *
+ * Tagihan yang sudah lunas tidak diubah agar riwayat pembayaran
+ * tetap sesuai dengan transaksi yang sudah berhasil.
  */
 export const waiveFineForApprovedLeave = onDocumentUpdated(
   {
@@ -520,12 +673,10 @@ export const waiveFineForApprovedLeave = onDocumentUpdated(
     }
 
     const leaveRequestRef = event.data.after.ref;
-
     const fineId = `${sessionId}_${uid}`;
     const fineRef = db.collection("fines").doc(fineId);
 
     const result = await db.runTransaction(async (transaction) => {
-      // Seluruh dokumen harus dibaca sebelum melakukan write.
       const [leaveSnapshot, fineSnapshot] = await Promise.all([
         transaction.get(leaveRequestRef),
         transaction.get(fineRef),
@@ -547,17 +698,55 @@ export const waiveFineForApprovedLeave = onDocumentUpdated(
       }
 
       const fine = fineSnapshot.data()!;
+      const currentStatus =
+        typeof fine.status === "string"
+          ? fine.status.trim().toLowerCase()
+          : "";
 
       // Mencegah pembebasan berulang.
-      if (fine.status === "dibebaskan") {
+      if (
+        currentStatus === "dibebaskan" ||
+        currentStatus === "waived"
+      ) {
         return {status: "already-waived"};
       }
 
-      // Hanya tagihan yang belum dibayar yang dapat dibebaskan.
-      if (fine.status !== "belum_dibayar") {
+      // Jangan mengubah tagihan yang sudah lunas.
+      if (
+        ["success", "paid", "lunas"].includes(currentStatus)
+      ) {
         return {
-          status: "fine-not-waivable",
-          currentStatus: fine.status,
+          status: "already-paid",
+          currentStatus,
+        };
+      }
+
+      // Transaksi pending masih mungkin diselesaikan melalui Midtrans.
+      // Jangan bebaskan tanpa mekanisme pembatalan transaksi.
+      if (
+        currentStatus === "pending" ||
+        currentStatus === "menunggu"
+      ) {
+        return {
+          status: "active-payment",
+          currentStatus,
+        };
+      }
+
+      // Status yang aman dibebaskan tanpa menyentuh transaksi aktif.
+      const waivableStatuses = [
+        "belum_dibayar",
+        "unpaid",
+        "failed",
+        "gagal",
+        "expired",
+        "kedaluwarsa",
+      ];
+
+      if (!waivableStatuses.includes(currentStatus)) {
+        return {
+          status: "unsupported-fine-status",
+          currentStatus,
         };
       }
 
@@ -566,9 +755,9 @@ export const waiveFineForApprovedLeave = onDocumentUpdated(
         leaveRequestId: event.params.requestId,
         waiverReason: "izin_diterima",
         waivedBy:
-          typeof leaveRequest.reviewedBy === "string" ?
-            leaveRequest.reviewedBy :
-            null,
+          typeof leaveRequest.reviewedBy === "string"
+            ? leaveRequest.reviewedBy
+            : null,
         waivedAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -578,6 +767,7 @@ export const waiveFineForApprovedLeave = onDocumentUpdated(
         fineId,
         sessionId,
         uid,
+        previousStatus: currentStatus,
       };
     });
 
