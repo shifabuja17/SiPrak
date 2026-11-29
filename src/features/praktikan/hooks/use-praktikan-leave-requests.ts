@@ -251,8 +251,15 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
       };
 
       try {
-        // Jalankan klasifikasi kategori melalui layanan AI yang sudah ada.
-        const classificationPromise = classifyLeaveReason(input.alasan);
+        // Jalankan klasifikasi kategori melalui layanan AI.
+        // Jika terjadi error tak terduga, pengajuan tetap dilanjutkan.
+        const classificationPromise = classifyLeaveReason(input.alasan).catch(
+          (): LeaveAiClassificationResult => ({
+            ok: false,
+            category: null,
+            reason: 'Layanan klasifikasi AI tidak tersedia.',
+          }),
+        );
 
         // Jalankan analisis sentimen menggunakan model EDOM lokal.
         // Kegagalan analisis ditangani oleh service dan tidak menghentikan pengajuan.
