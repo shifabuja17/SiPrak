@@ -123,7 +123,7 @@ function AttendanceRecapList({ sessionId }: { sessionId: string }) {
     session?.classId,
   );
 
-  const excusedBySession = useExcusedBySession(true);
+  const excusedBySession = useExcusedBySession([sessionId]);
   const excused = excusedBySession.get(sessionId) ?? NO_EXCUSED;
 
   // State modal koreksi presensi.

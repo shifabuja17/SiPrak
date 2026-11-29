@@ -165,13 +165,18 @@ const MODAL_SWAP_DELAY = 350;
 
 export default function AssistantSessionsScreen() {
   const bottomSpace = useTabBottomSpace(40);
-  // uid praktikan dengan izin diterima, per sesi (untuk kolom "Izin" di rekap).
-  const excusedBySession = useExcusedBySession(true);
   const { profile, loading: authLoading } = useAuth();
 
   // DATA FIRESTORE
   const [schedules, setSchedules] = useState<PracticumSchedule[]>([]);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  // UID praktikan dengan izin diterima, dibatasi pada sesi Asprak.
+  const sessionIds = sessions.map((session) => session.id);
+
+  const excusedBySession = useExcusedBySession(
+    sessionIds,
+    !authLoading && profile?.role === 'asisten',
+  );
   const [laboratories, setLaboratories] = useState<AsprakLaboratory[]>([]);
   const [asprakLabIds, setAsprakLabIds] = useState<string[]>([]);
   const classCodes = useClassCodes(!authLoading, asprakLabIds);

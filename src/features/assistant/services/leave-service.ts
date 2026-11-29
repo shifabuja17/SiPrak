@@ -269,33 +269,72 @@ export function subscribeLeaveRequestsBySessionIds(
 }
 
 // Menerima atau menolak pengajuan izin.
+
 export async function reviewLeaveRequest(
   requestId: string,
   status: 'diterima' | 'ditolak',
   reviewedBy: string,
 ): Promise<NotificationDispatchResult> {
-  const requestRef = doc(db, 'leaveRequests', requestId);
+  const trimmedRequestId = requestId.trim();
+  const trimmedReviewedBy = reviewedBy.trim();
+
+  if (!trimmedRequestId || !trimmedReviewedBy) {
+    throw new Error('Data pemeriksaan izin tidak lengkap.');
+  }
+
+  const requestRef = doc(db, 'leaveRequests', trimmedRequestId);
 
   const target = await runTransaction(db, async (transaction) => {
+    // Membaca pengajuan izin.
     const requestSnapshot = await transaction.get(requestRef);
 
     if (!requestSnapshot.exists()) {
       throw new Error('Pengajuan izin tidak ditemukan.');
     }
 
-    if (requestSnapshot.data().status !== 'menunggu') {
+    const requestData = requestSnapshot.data();
+
+    if (requestData.status !== 'menunggu') {
       throw new Error('Pengajuan izin sudah diproses.');
     }
 
+    const uid = readString(requestData.uid);
+    const sessionId = readString(requestData.sessionId);
+
+    if (!uid || !sessionId) {
+      throw new Error(
+        'Identitas praktikan atau sesi pada pengajuan izin tidak valid.',
+      );
+    }
+
+    // Membaca dokumen presensi dalam transaksi yang sama.
+    const attendanceRef = doc(
+      db,
+      'sessions',
+      sessionId,
+      'attendance',
+      uid,
+    );
+
+    const attendanceSnapshot = await transaction.get(attendanceRef);
+
+    // Izin hanya boleh diterima jika Praktikan belum presensi.
+    if (status === 'diterima' && attendanceSnapshot.exists()) {
+      throw new Error(
+        'Pengajuan izin tidak dapat diterima karena presensi Praktikan pada sesi ini sudah tercatat.',
+      );
+    }
+
+    // Menyimpan keputusan Asprak.
     transaction.update(requestRef, {
       status,
-      reviewedBy,
+      reviewedBy: trimmedReviewedBy,
       reviewedAt: serverTimestamp(),
     });
 
     return {
-      uid: String(requestSnapshot.data().uid ?? ''),
-      sessionId: String(requestSnapshot.data().sessionId ?? ''),
+      uid,
+      sessionId,
     };
   });
 
