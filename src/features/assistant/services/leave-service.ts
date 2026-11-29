@@ -6,6 +6,8 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  where,
+  type Unsubscribe,
 } from 'firebase/firestore';
 
 import { db } from '@/lib/firebase';
@@ -170,6 +172,100 @@ export function subscribeLeaveRequests(
       onError?.(error);
     },
   );
+}
+
+// Mengambil pengajuan izin hanya dari sesi yang boleh diakses Asprak.
+export function subscribeLeaveRequestsBySessionIds(
+  sessionIds: string[],
+  onData: (requests: LeaveRequestRecord[]) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  const validSessionIds = Array.from(
+    new Set(
+      sessionIds
+        .filter((id) => typeof id === 'string')
+        .map((id) => id.trim())
+        .filter((id) => id.length > 0),
+    ),
+  );
+
+  if (validSessionIds.length === 0) {
+    onData([]);
+    return () => {};
+  }
+
+  let active = true;
+
+  const requestsBySession = new Map<
+    string,
+    Map<string, LeaveRequestRecord>
+  >();
+
+  const readySessionIds = new Set<string>();
+
+  function emitRequests() {
+    if (!active || readySessionIds.size !== validSessionIds.length) {
+      return;
+    }
+
+    const requests = Array.from(requestsBySession.values())
+      .flatMap((items) => Array.from(items.values()))
+      .sort(
+        (a, b) =>
+          (b.createdAt?.getTime() ?? 0) -
+          (a.createdAt?.getTime() ?? 0),
+      );
+
+    onData(requests);
+  }
+
+  const unsubscribers = validSessionIds.map((sessionId) => {
+    const requestsQuery = query(
+      collection(db, 'leaveRequests'),
+      where('sessionId', '==', sessionId),
+    );
+
+    return onSnapshot(
+      requestsQuery,
+      (snapshot) => {
+        if (!active) return;
+
+        const sessionRequests = new Map<
+          string,
+          LeaveRequestRecord
+        >();
+
+        snapshot.docs.forEach((item) => {
+          const request = mapLeaveRequest(
+            item.id,
+            item.data() as Record<string, unknown>,
+          );
+
+          sessionRequests.set(item.id, request);
+        });
+
+        requestsBySession.set(sessionId, sessionRequests);
+        readySessionIds.add(sessionId);
+
+        emitRequests();
+      },
+      (error) => {
+        if (!active) return;
+
+        console.error(
+          `Gagal mengambil pengajuan izin sesi ${sessionId}:`,
+          error,
+        );
+
+        onError?.(error);
+      },
+    );
+  });
+
+  return () => {
+    active = false;
+    unsubscribers.forEach((unsubscribe) => unsubscribe());
+  };
 }
 
 // Menerima atau menolak pengajuan izin.

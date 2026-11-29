@@ -32,13 +32,16 @@ import {
 import PersonIcon from '@/components/common/person-icon';
 import { FONT } from '@/constants/fonts';
 import {
-  subscribeClasses,
+  subscribeClassesByLabIds,
   type PracticumClass,
 } from '@/features/assistant/services/class-service';
+
 import {
-  subscribeSchedules,
+  subscribeSchedulesByLabIds,
   type PracticumSchedule,
 } from '@/features/assistant/services/schedule-service';
+
+import { subscribeAsprakLabIds } from '@/features/assistant/services/lab-access-service';
 import { classLabel } from '@/features/assistant/utils/class-label';
 
 function InfoLine({ label, value }: { label: string; value: string }) {
@@ -122,65 +125,234 @@ export default function ClassMembersScreen() {
       return;
     }
 
+    let active = true;
+
+    let unsubscribeClasses: (() => void) | undefined;
+    let unsubscribeSchedules: (() => void) | undefined;
+    let unsubscribeMembers: (() => void) | undefined;
+    let unsubscribeUsers: (() => void) | undefined;
+
+    let previousMembershipKey: string | null = null;
+    let subscribedClassId: string | null = null;
+
     setClassLoading(true);
     setMemberLoading(true);
     setUserLoading(true);
     setPageError('');
 
-    const unsubscribeClasses = subscribeClasses(
-      (data) => {
-        setClasses(data);
+    setCurrentClass(null);
+    setClassSchedule(null);
+    setClasses([]);
+    setMembers([]);
+    setAvailableUsers([]);
 
-        const selectedClass = data.find(
-          (item) => item.id === classId
+    function stopMemberListeners() {
+      unsubscribeMembers?.();
+      unsubscribeMembers = undefined;
+
+      unsubscribeUsers?.();
+      unsubscribeUsers = undefined;
+
+      subscribedClassId = null;
+    }
+
+    function stopLabListeners() {
+      unsubscribeClasses?.();
+      unsubscribeClasses = undefined;
+
+      unsubscribeSchedules?.();
+      unsubscribeSchedules = undefined;
+
+      stopMemberListeners();
+    }
+
+    const unsubscribeMemberships = subscribeAsprakLabIds(
+      profile.uid,
+      (labIds) => {
+        if (!active) return;
+
+        const allowedLabIds = Array.from(
+          new Set(labIds.filter((id) => typeof id === 'string' && id.trim())),
+        ).sort();
+
+        const membershipKey = allowedLabIds.join('|');
+
+        // Jangan memasang ulang listener jika membership tidak berubah.
+        if (membershipKey === previousMembershipKey) return;
+
+        previousMembershipKey = membershipKey;
+
+        stopLabListeners();
+
+        setClasses([]);
+        setCurrentClass(null);
+        setClassSchedule(null);
+        setMembers([]);
+        setAvailableUsers([]);
+        setClassLoading(true);
+        setMemberLoading(true);
+        setUserLoading(true);
+        setPageError('');
+
+        if (allowedLabIds.length === 0) {
+          setClassLoading(false);
+          setMemberLoading(false);
+          setUserLoading(false);
+          setPageError(
+            'Kamu belum memiliki keanggotaan laboratorium yang aktif.',
+          );
+          return;
+        }
+
+        // ==================================
+        // KELAS HANYA DARI LAB MEMBERSHIP
+        // ==================================
+
+        unsubscribeClasses = subscribeClassesByLabIds(
+          allowedLabIds,
+          (data) => {
+            if (!active) return;
+
+            setClasses(data);
+
+            const selectedClass = data.find(
+              (item) =>
+                item.id === classId &&
+                Boolean(item.labId) &&
+                allowedLabIds.includes(item.labId!),
+            );
+
+            setCurrentClass(selectedClass ?? null);
+            setClassLoading(false);
+
+            if (!selectedClass) {
+              stopMemberListeners();
+
+              setMembers([]);
+              setAvailableUsers([]);
+              setMemberLoading(false);
+              setUserLoading(false);
+
+              setPageError(
+                'Kelas tidak ditemukan atau bukan tanggung jawab laboratorium kamu.',
+              );
+              return;
+            }
+
+            setPageError('');
+
+            // Listener anggota cukup dibuat sekali untuk kelas terpilih.
+            if (subscribedClassId === selectedClass.id) return;
+
+            stopMemberListeners();
+            subscribedClassId = selectedClass.id;
+
+            setMemberLoading(true);
+            setUserLoading(true);
+
+            // ==================================
+            // ANGGOTA KELAS YANG SUDAH DIIZINKAN
+            // ==================================
+
+            unsubscribeMembers = subscribeClassMembers(
+              selectedClass.id,
+              (membersData) => {
+                if (!active) return;
+
+                setMembers(membersData);
+                setMemberLoading(false);
+              },
+              (error) => {
+                if (!active) return;
+
+                console.error('Gagal mengambil anggota kelas:', error);
+                setPageError(error.message);
+                setMemberLoading(false);
+              },
+            );
+
+            // Daftar praktikan yang dapat ditambahkan.
+            unsubscribeUsers = subscribeAvailablePraktikan(
+              (usersData) => {
+                if (!active) return;
+
+                setAvailableUsers(usersData);
+                setUserLoading(false);
+              },
+              (error) => {
+                if (!active) return;
+
+                console.error('Gagal mengambil daftar praktikan:', error);
+                setPageError(error.message);
+                setUserLoading(false);
+              },
+            );
+          },
+          (error) => {
+            if (!active) return;
+
+            console.error('Gagal mengambil kelas Asprak:', error);
+            setPageError(error.message);
+            setClassLoading(false);
+            setMemberLoading(false);
+            setUserLoading(false);
+            setCurrentClass(null);
+
+            stopMemberListeners();
+          },
         );
 
-        setCurrentClass(selectedClass ?? null);
+        // ==================================
+        // JADWAL HANYA DARI LAB MEMBERSHIP
+        // ==================================
+
+        unsubscribeSchedules = subscribeSchedulesByLabIds(
+          allowedLabIds,
+          (scheduleData) => {
+            if (!active) return;
+
+            const selectedSchedule = scheduleData.find(
+              (item) =>
+                item.classId === classId &&
+                Boolean(item.labId) &&
+                allowedLabIds.includes(item.labId!),
+            );
+
+            setClassSchedule(selectedSchedule ?? null);
+          },
+          (error) => {
+            if (!active) return;
+
+            console.error('Gagal mengambil jadwal kelas:', error);
+            setPageError(error.message);
+          },
+        );
+      },
+      (error) => {
+        if (!active) return;
+
+        console.error('Gagal mengambil membership Asprak:', error);
+
+        stopLabListeners();
+
+        setClasses([]);
+        setCurrentClass(null);
+        setClassSchedule(null);
+        setMembers([]);
+        setAvailableUsers([]);
+
         setClassLoading(false);
-      },
-      (err) => {
-        setPageError(err.message);
-        setClassLoading(false);
-      }
-    );
-
-    const unsubscribeMembers = subscribeClassMembers(
-      classId,
-      (data) => {
-        setMembers(data);
         setMemberLoading(false);
-      },
-      (err) => {
-        setPageError(err.message);
-        setMemberLoading(false);
-      }
-    );
-
-    const unsubscribeUsers = subscribeAvailablePraktikan(
-      (data) => {
-        setAvailableUsers(data);
         setUserLoading(false);
+        setPageError('Gagal memeriksa keanggotaan laboratorium.');
       },
-      (err) => {
-        setPageError(err.message);
-        setUserLoading(false);
-      }
-    );
-
-    const unsubscribeSchedules = subscribeSchedules(
-      (data) => {
-        setClassSchedule(data.find((item) => item.classId === classId) ?? null);
-      },
-      (err) => {
-        setPageError(err.message);
-      }
     );
 
     return () => {
-      unsubscribeSchedules();
-      unsubscribeClasses();
-      unsubscribeMembers();
-      unsubscribeUsers();
+      active = false;
+
+      unsubscribeMemberships();
+      stopLabListeners();
     };
   }, [profile, authLoading, classId]);
 

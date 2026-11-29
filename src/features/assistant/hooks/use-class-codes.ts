@@ -1,19 +1,50 @@
 import { useEffect, useState } from 'react';
 
-import { subscribeClasses } from '@/features/assistant/services/class-service';
+import {
+  subscribeClasses,
+  subscribeClassesByLabIds,
+} from '@/features/assistant/services/class-service';
 
-/** Kode kelas per id kelas (real-time), untuk melengkapi nama praktikum di kartu sesi. */
-export function useClassCodes(enabled = true): Map<string, string> {
+/** Kode kelas per ID kelas, dengan opsi pembatasan berdasarkan laboratorium. */
+export function useClassCodes(
+  enabled = true,
+  labIds?: string[],
+): Map<string, string> {
   const [codes, setCodes] = useState<Map<string, string>>(() => new Map());
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setCodes(new Map());
+      return;
+    }
 
-    return subscribeClasses(
-      (classes) => setCodes(new Map(classes.map((item) => [item.id, item.kode]))),
-      (error) => console.error('Gagal mengambil kode kelas:', error),
-    );
-  }, [enabled]);
+    const handleData = (classes: { id: string; kode: string }[]) => {
+      setCodes(
+        new Map(classes.map((item) => [item.id, item.kode])),
+      );
+    };
+
+    const handleError = (error: Error) => {
+      console.error('Gagal mengambil kode kelas:', error);
+    };
+
+    // Jika labIds diberikan, ambil kelas dari laboratorium tersebut saja.
+    if (labIds !== undefined) {
+      if (labIds.length === 0) {
+        setCodes(new Map());
+        return;
+      }
+
+      return subscribeClassesByLabIds(
+        labIds,
+        handleData,
+        handleError,
+      );
+    }
+
+    // Kompatibilitas sementara untuk pemanggil lama.
+    return subscribeClasses(handleData, handleError);
+  }, [enabled, labIds]);
 
   return codes;
 }

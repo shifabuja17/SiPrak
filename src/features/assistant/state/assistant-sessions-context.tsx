@@ -18,7 +18,7 @@ import type {
 } from '../types';
 
 import {
-  subscribeSessions,
+  subscribeSessionsByLabIds,
   openSession as openFirebaseSession,
   closeSession as closeFirebaseSession,
   type SessionRecord,
@@ -30,9 +30,11 @@ import {
 } from '../services/attendance-service';
 
 import {
-  subscribeLaboratories,
-  type LaboratoryLocation,
-} from '../services/laboratory-service';
+  subscribeAsprakLabIds,
+  subscribeAsprakLaboratories,
+  type AsprakLaboratory,
+} from '../services/lab-access-service';
+
 import { useClassCodes } from '@/features/assistant/hooks/use-class-codes';
 import { withClassCode } from '@/features/assistant/utils/class-label';
 
@@ -63,7 +65,6 @@ const AssistantSessionsContext =
 export function AssistantSessionsProvider({
   children,
 }: PropsWithChildren) {
-  // Mengambil status autentikasi Firebase.
   const {
     user,
     profile,
@@ -72,7 +73,15 @@ export function AssistantSessionsProvider({
 
   const userId = user?.uid ?? null;
   const isAssistant = profile?.role === 'asisten';
-  const classCodes = useClassCodes(isAssistant && !authLoading);
+
+  // LABORATORIUM YANG MENJADI TANGGUNG JAWAB ASPRAK
+  const [asprakLabIds, setAsprakLabIds] = useState<string[]>([]);
+
+  // KODE KELAS DIBATASI BERDASARKAN LABORATORIUM ASPRAK
+  const classCodes = useClassCodes(
+    isAssistant && !authLoading,
+    asprakLabIds,
+  );
 
   // DATA SESI DARI FIRESTORE
   const [sessionRecords, setSessionRecords] = useState<SessionRecord[]>([]);
@@ -82,23 +91,21 @@ export function AssistantSessionsProvider({
     Record<string, SessionAttendanceRecap[]>
   >({});
 
-  // DATA LOKASI LABORATORIUM REAL-TIME
+  // DATA LOKASI LABORATORIUM
   const [laboratoriesById, setLaboratoriesById] = useState<
-    Record<string, LaboratoryLocation>
+    Record<string, AsprakLaboratory>
   >({});
 
   // ========================================
-  // MENDENGARKAN DATA SESI DAN PRESENSI
+  // MENDENGARKAN MEMBERSHIP, LAB, SESI,
+  // DAN PRESENSI SECARA REAL-TIME
   // ========================================
 
   useEffect(() => {
-    // Tunggu sampai Firebase selesai memeriksa status login.
-    if (authLoading) {
-      return;
-    }
+    if (authLoading) return;
 
-    // Listener hanya diperlukan untuk akun Asisten.
     if (!userId || !isAssistant) {
+      setAsprakLabIds([]);
       setSessionRecords([]);
       setAttendanceBySession({});
       setLaboratoriesById({});
@@ -107,7 +114,13 @@ export function AssistantSessionsProvider({
 
     let isActive = true;
 
-    // Menyimpan listener presensi untuk setiap sesi.
+    let unsubscribeLaboratories: (() => void) | undefined;
+    let unsubscribeSessions: (() => void) | undefined;
+
+    let currentLabIds: string[] = [];
+    let hasReceivedMemberships = false;
+
+    // Listener presensi untuk setiap sesi.
     const attendanceListeners = new Map<
       string,
       {
@@ -116,120 +129,213 @@ export function AssistantSessionsProvider({
       }
     >();
 
-    setSessionRecords([]);
-    setAttendanceBySession({});
-    setLaboratoriesById({});
+    // Membersihkan listener sesi dan presensi.
+    function stopSessionListeners() {
+      unsubscribeSessions?.();
+      unsubscribeSessions = undefined;
 
-    const unsubscribeLaboratories = subscribeLaboratories(
-      (labs) => {
-        if (!isActive) return;
+      attendanceListeners.forEach((listener) => {
+        listener.unsubscribe();
+      });
 
-        const nextMap: Record<string, LaboratoryLocation> = {};
-        labs.forEach((lab) => {
-          nextMap[lab.id] = lab;
-        });
-        setLaboratoriesById(nextMap);
-      },
-      (error) => {
-        if (!isActive) return;
-        console.error('Gagal mengambil daftar laboratorium:', error);
-      },
-    );
+      attendanceListeners.clear();
+    }
+
+    // Menghapus data ketika daftar membership berubah.
+    function clearDependentData() {
+      setSessionRecords([]);
+      setAttendanceBySession({});
+      setLaboratoriesById({});
+    }
+
+    setAsprakLabIds([]);
+    clearDependentData();
 
     // ======================================
-    // LISTENER DAFTAR SESI
+    // MEMBERSHIP AKTIF ASPRAK
     // ======================================
 
-    const unsubscribeSessions = subscribeSessions(
-      (data) => {
+    const unsubscribeMemberships = subscribeAsprakLabIds(
+      userId,
+      (labIds) => {
         if (!isActive) return;
 
-        setSessionRecords(data);
+        const normalizedLabIds = Array.from(
+          new Set(
+            labIds
+              .filter((labId) => typeof labId === 'string')
+              .map((labId) => labId.trim())
+              .filter((labId) => labId.length > 0),
+          ),
+        ).sort();
 
-        const activeSessionIds = new Set(
-          data.map((item) => item.id),
-        );
-
-        // Menghentikan listener sesi yang sudah tidak diperlukan.
-        for (const [sessionId, listener] of attendanceListeners) {
-          const session = data.find(
-            (item) => item.id === sessionId,
+        const membershipUnchanged =
+          hasReceivedMemberships &&
+          currentLabIds.length === normalizedLabIds.length &&
+          currentLabIds.every(
+            (labId, index) => labId === normalizedLabIds[index],
           );
 
-          if (
-            !session ||
-            session.classId !== listener.classId
-          ) {
-            listener.unsubscribe();
-            attendanceListeners.delete(sessionId);
+        if (membershipUnchanged) return;
 
-            setAttendanceBySession((previous) => {
-              const updated = { ...previous };
-              delete updated[sessionId];
-              return updated;
-            });
-          }
+        hasReceivedMemberships = true;
+        currentLabIds = normalizedLabIds;
+
+        setAsprakLabIds(normalizedLabIds);
+
+        // Hentikan listener berdasarkan membership sebelumnya.
+        unsubscribeLaboratories?.();
+        unsubscribeLaboratories = undefined;
+
+        stopSessionListeners();
+        clearDependentData();
+
+        // Tidak ada membership aktif berarti tidak ada data sesi.
+        if (normalizedLabIds.length === 0) {
+          return;
         }
 
         // ==================================
-        // LISTENER PRESENSI SETIAP SESI
+        // LABORATORIUM SESUAI MEMBERSHIP
         // ==================================
 
-        data.forEach((session) => {
-          if (attendanceListeners.has(session.id)) {
-            return;
-          }
+        unsubscribeLaboratories = subscribeAsprakLaboratories(
+          normalizedLabIds,
+          (labs) => {
+            if (!isActive) return;
 
-          const unsubscribe = subscribeSessionAttendance(
-            session.id,
-            session.classId,
-            (records) => {
-              if (!isActive) return;
+            const nextMap: Record<string, AsprakLaboratory> = {};
 
-              setAttendanceBySession((previous) => ({
-                ...previous,
-                [session.id]: records,
-              }));
-            },
-            (error) => {
-              if (!isActive) return;
+            labs.forEach((lab) => {
+              nextMap[lab.id] = lab;
+            });
 
-              console.error(
-                `Gagal mengambil presensi sesi ${session.id}:`,
-                error,
+            setLaboratoriesById(nextMap);
+          },
+          (error) => {
+            if (!isActive) return;
+
+            console.error(
+              'Gagal mengambil laboratorium Asprak:',
+              error,
+            );
+          },
+        );
+
+        // ==================================
+        // SESI HANYA DARI LAB MEMBERSHIP
+        // ==================================
+
+        unsubscribeSessions = subscribeSessionsByLabIds(
+          normalizedLabIds,
+          (data) => {
+            if (!isActive) return;
+
+            setSessionRecords(data);
+
+            const activeSessionIds = new Set(
+              data.map((item) => item.id),
+            );
+
+            // Hentikan listener presensi untuk sesi yang sudah tidak ada.
+            for (const [sessionId, listener] of attendanceListeners) {
+              const session = data.find(
+                (item) => item.id === sessionId,
               );
-            },
-          );
 
-          attendanceListeners.set(session.id, {
-            classId: session.classId,
-            unsubscribe,
-          });
-        });
+              if (
+                !session ||
+                session.classId !== listener.classId
+              ) {
+                listener.unsubscribe();
+                attendanceListeners.delete(sessionId);
 
-        // Menghapus data presensi sesi yang sudah tidak ada.
-        setAttendanceBySession((previous) => {
-          const updated = { ...previous };
-
-          Object.keys(updated).forEach((sessionId) => {
-            if (!activeSessionIds.has(sessionId)) {
-              delete updated[sessionId];
+                setAttendanceBySession((previous) => {
+                  const updated = { ...previous };
+                  delete updated[sessionId];
+                  return updated;
+                });
+              }
             }
-          });
 
-          return updated;
-        });
+            // ==================================
+            // LISTENER PRESENSI SETIAP SESI
+            // ==================================
+
+            data.forEach((session) => {
+              if (attendanceListeners.has(session.id)) {
+                return;
+              }
+
+              const unsubscribe = subscribeSessionAttendance(
+                session.id,
+                session.classId,
+                (records) => {
+                  if (!isActive) return;
+
+                  setAttendanceBySession((previous) => ({
+                    ...previous,
+                    [session.id]: records,
+                  }));
+                },
+                (error) => {
+                  if (!isActive) return;
+
+                  console.error(
+                    `Gagal mengambil presensi sesi ${session.id}:`,
+                    error,
+                  );
+                },
+              );
+
+              attendanceListeners.set(session.id, {
+                classId: session.classId,
+                unsubscribe,
+              });
+            });
+
+            // Hapus data presensi sesi yang sudah tidak tersedia.
+            setAttendanceBySession((previous) => {
+              const updated = { ...previous };
+
+              Object.keys(updated).forEach((sessionId) => {
+                if (!activeSessionIds.has(sessionId)) {
+                  delete updated[sessionId];
+                }
+              });
+
+              return updated;
+            });
+          },
+          (error) => {
+            if (!isActive) return;
+
+            console.error(
+              'Gagal mengambil daftar sesi:',
+              error,
+            );
+
+            stopSessionListeners();
+            setSessionRecords([]);
+            setAttendanceBySession({});
+          },
+        );
       },
       (error) => {
         if (!isActive) return;
 
         console.error(
-          'Gagal mengambil daftar sesi:',
+          'Gagal mengambil membership Asprak:',
           error,
         );
 
-        setSessionRecords([]);
-        setAttendanceBySession({});
+        currentLabIds = [];
+        setAsprakLabIds([]);
+        unsubscribeLaboratories?.();
+        unsubscribeLaboratories = undefined;
+
+        stopSessionListeners();
+        clearDependentData();
       },
     );
 
@@ -240,14 +346,10 @@ export function AssistantSessionsProvider({
     return () => {
       isActive = false;
 
-      unsubscribeLaboratories();
-      unsubscribeSessions();
+      unsubscribeMemberships();
+      unsubscribeLaboratories?.();
 
-      attendanceListeners.forEach((listener) => {
-        listener.unsubscribe();
-      });
-
-      attendanceListeners.clear();
+      stopSessionListeners();
     };
   }, [authLoading, userId, isAssistant]);
 
@@ -272,22 +374,30 @@ export function AssistantSessionsProvider({
       const linkedLab = session.labId
         ? laboratoriesById[session.labId]
         : undefined;
+
       const resolvedLabName =
         linkedLab?.name ?? session.labName ?? null;
+
       const displayLocation =
         resolvedLabName || session.classRoom || '-';
 
       return {
         id: session.id,
         classId: session.classId,
-        practicumName: withClassCode(session.practicumName, classCodes.get(session.classId)),
+        practicumName: withClassCode(
+          session.practicumName,
+          classCodes.get(session.classId),
+        ),
         moduleTitle: session.moduleTitle,
         classRoom: displayLocation,
         labId: session.labId ?? null,
         labName: resolvedLabName,
         labRadius: linkedLab?.radius ?? null,
         scheduleTime: session.waktuMulai
-          ? formatSessionTimeRange(session.waktuMulai, session.waktuSelesai)
+          ? formatSessionTimeRange(
+              session.waktuMulai,
+              session.waktuSelesai,
+            )
           : session.scheduleTime,
         waktuMulai: session.waktuMulai,
         waktuSelesai: session.waktuSelesai,
@@ -296,7 +406,12 @@ export function AssistantSessionsProvider({
         attendances,
       };
     });
-  }, [sessionRecords, attendanceBySession, laboratoriesById, classCodes]);
+  }, [
+    sessionRecords,
+    attendanceBySession,
+    laboratoriesById,
+    classCodes,
+  ]);
 
   // ========================================
   // MEMBUKA SESI

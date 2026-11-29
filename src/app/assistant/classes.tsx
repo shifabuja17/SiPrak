@@ -27,17 +27,20 @@ import {
   createClass,
   deleteClass,
   subscribeClasses,
+  subscribeClassesByLabIds,
   updateClass,
   type ClassInput,
   type PracticumClass,
 } from '@/features/assistant/services/class-service';
+import { subscribeLaboratories } from '@/features/assistant/services/laboratory-service';
 import {
-  subscribeLaboratories,
-  type LaboratoryLocation,
-} from '@/features/assistant/services/laboratory-service';
+  subscribeAsprakLabIds,
+  subscribeAsprakLaboratories,
+} from '@/features/assistant/services/lab-access-service';
 import {
   createSchedule,
   subscribeSchedules,
+  subscribeSchedulesByLabIds,
   updateSchedule,
   type PracticumSchedule,
 } from '@/features/assistant/services/schedule-service';
@@ -113,6 +116,12 @@ function PlusIcon() {
   );
 }
 
+interface ClassPageLaboratory {
+  id: string;
+  name: string;
+  radius: number;
+}
+
 export default function AssistantClassesScreen() {
   const bottomSpace = useTabBottomSpace(40);
   const { profile, loading: authLoading } = useAuth();
@@ -128,7 +137,7 @@ export default function AssistantClassesScreen() {
   const [form, setForm] = useState<ClassInput>(EMPTY_FORM);
   const [scheduleForm, setScheduleForm] = useState<ScheduleForm>(emptyScheduleForm);
   const [schedules, setSchedules] = useState<PracticumSchedule[]>([]);
-  const [laboratories, setLaboratories] = useState<LaboratoryLocation[]>([]);
+  const [laboratories, setLaboratories] = useState<ClassPageLaboratory[]>([]);
   const [editingClass, setEditingClass] =
     useState<PracticumClass | null>(null);
 
@@ -146,39 +155,217 @@ export default function AssistantClassesScreen() {
   useEffect(() => {
     if (authLoading) return;
 
-    if (!profile || profile.role !== 'asisten') {
+    if (
+      !profile ||
+      (profile.role !== 'asisten' && profile.role !== 'aslab')
+    ) {
       setClasses([]);
+      setSchedules([]);
+      setLaboratories([]);
       setLoading(false);
       return;
     }
 
+    let active = true;
+
+    let unsubscribeMemberships: (() => void) | undefined;
+    let unsubscribeClasses: (() => void) | undefined;
+    let unsubscribeSchedules: (() => void) | undefined;
+    let unsubscribeLabs: (() => void) | undefined;
+
+    let previousMembershipKey: string | null = null;
+
     setLoading(true);
     setError('');
+    setClasses([]);
+    setSchedules([]);
+    setLaboratories([]);
 
-    const unsubscribe = subscribeClasses(
-      (data) => {
-        setClasses(data);
-        setLoading(false);
-        setError('');
-      },
-      (firebaseError) => {
-        setError(firebaseError.message);
-        setLoading(false);
-      }
-    );
+    function stopDataListeners() {
+      unsubscribeClasses?.();
+      unsubscribeClasses = undefined;
 
-    // Jadwal tetap tiap kelas & 4 titik lab untuk pilihan lokasi.
-    const unsubscribeSchedules = subscribeSchedules(setSchedules, (firebaseError) =>
-      setError(firebaseError.message),
-    );
-    const unsubscribeLabs = subscribeLaboratories(setLaboratories, (firebaseError) =>
-      setError(firebaseError.message),
-    );
+      unsubscribeSchedules?.();
+      unsubscribeSchedules = undefined;
+
+      unsubscribeLabs?.();
+      unsubscribeLabs = undefined;
+    }
+
+    function handleClassError(firebaseError: Error) {
+      if (!active) return;
+
+      console.error('Gagal mengambil kelas:', firebaseError);
+      setError(firebaseError.message);
+      setLoading(false);
+    }
+
+    function handleScheduleError(firebaseError: Error) {
+      if (!active) return;
+
+      console.error('Gagal mengambil jadwal:', firebaseError);
+      setError(firebaseError.message);
+    }
+
+    // ======================================
+    // AKSES ASLAB: SELURUH DATA
+    // ======================================
+
+    if (profile.role === 'aslab') {
+      unsubscribeClasses = subscribeClasses(
+        (data) => {
+          if (!active) return;
+
+          setClasses(data);
+          setLoading(false);
+          setError('');
+        },
+        handleClassError,
+      );
+
+      unsubscribeSchedules = subscribeSchedules(
+        (data) => {
+          if (!active) return;
+          setSchedules(data);
+        },
+        handleScheduleError,
+      );
+
+      unsubscribeLabs = subscribeLaboratories(
+        (data) => {
+          if (!active) return;
+
+          setLaboratories(
+            data.map((lab) => ({
+              id: lab.id,
+              name: lab.name,
+              radius: lab.radius,
+            })),
+          );
+        },
+        (firebaseError) => {
+          if (!active) return;
+
+          console.error('Gagal mengambil laboratorium:', firebaseError);
+          setError(firebaseError.message);
+        },
+      );
+    }
+
+    // ======================================
+    // AKSES ASPRAK: BERDASARKAN MEMBERSHIP
+    // ======================================
+
+    else {
+      unsubscribeMemberships = subscribeAsprakLabIds(
+        profile.uid,
+        (labIds) => {
+          if (!active) return;
+
+          const normalizedLabIds = Array.from(
+            new Set(
+              labIds
+                .filter((id) => typeof id === 'string')
+                .map((id) => id.trim())
+                .filter((id) => id.length > 0),
+            ),
+          ).sort();
+
+          const membershipKey = normalizedLabIds.join('|');
+
+          if (membershipKey === previousMembershipKey) return;
+
+          previousMembershipKey = membershipKey;
+
+          stopDataListeners();
+
+          setClasses([]);
+          setSchedules([]);
+          setLaboratories([]);
+          setLoading(true);
+          setError('');
+
+          if (normalizedLabIds.length === 0) {
+            setLoading(false);
+            setError(
+              'Akun Asprak belum memiliki keanggotaan laboratorium yang aktif.',
+            );
+            return;
+          }
+
+          // Kelas hanya dari laboratorium yang diikuti Asprak.
+          unsubscribeClasses = subscribeClassesByLabIds(
+            normalizedLabIds,
+            (data) => {
+              if (!active) return;
+
+              setClasses(data);
+              setLoading(false);
+              setError('');
+            },
+            handleClassError,
+          );
+
+          // Jadwal hanya dari laboratorium yang diikuti Asprak.
+          unsubscribeSchedules = subscribeSchedulesByLabIds(
+            normalizedLabIds,
+            (data) => {
+              if (!active) return;
+              setSchedules(data);
+            },
+            handleScheduleError,
+          );
+
+          // Laboratorium hanya dari membership aktif.
+          unsubscribeLabs = subscribeAsprakLaboratories(
+            normalizedLabIds,
+            (data) => {
+              if (!active) return;
+
+              setLaboratories(
+                data.map((lab) => ({
+                  id: lab.id,
+                  name: lab.name,
+                  radius: lab.radius,
+                })),
+              );
+            },
+            (firebaseError) => {
+              if (!active) return;
+
+              console.error(
+                'Gagal mengambil laboratorium Asprak:',
+                firebaseError,
+              );
+
+              setError(firebaseError.message);
+            },
+          );
+        },
+        (firebaseError) => {
+          if (!active) return;
+
+          console.error(
+            'Gagal mengambil membership Asprak:',
+            firebaseError,
+          );
+
+          stopDataListeners();
+
+          setClasses([]);
+          setSchedules([]);
+          setLaboratories([]);
+          setLoading(false);
+          setError('Gagal memeriksa keanggotaan laboratorium.');
+        },
+      );
+    }
 
     return () => {
-      unsubscribe();
-      unsubscribeSchedules();
-      unsubscribeLabs();
+      active = false;
+
+      unsubscribeMemberships?.();
+      stopDataListeners();
     };
   }, [profile, authLoading]);
 
@@ -263,15 +450,16 @@ export default function AssistantClassesScreen() {
 
       let classId: string;
       if (editingClass) {
-        await updateClass(editingClass.id, form);
+        await updateClass(editingClass.id, form, lab.id);
         classId = editingClass.id;
       } else {
-        classId = await createClass(form, profile.uid);
+        classId = await createClass(form, profile.uid, lab.id);
       }
 
       // Jadwal tetap kelas disimpan bersamaan dengan data kelas.
       const scheduleInput = {
         classId,
+        labId: lab.id,
         practicumName: classLabel(form),
         classRoom: lab.name,
         scheduleTime: formatScheduleTime(scheduleForm),
@@ -374,7 +562,7 @@ export default function AssistantClassesScreen() {
     );
   }
 
-  if (profile.role !== 'asisten') {
+  if (profile.role !== 'asisten' && profile.role !== 'aslab') {
     return (
       <SafeAreaView style={styles.centered} edges={['top']}>
         <Text style={styles.emptyTitle}>

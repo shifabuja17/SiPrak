@@ -16,10 +16,61 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid);
     }
 
-    function isAsisten() {
+    function isAslab() {
       return signedIn()
         && exists(userDoc(request.auth.uid))
-        && get(userDoc(request.auth.uid)).data.role == 'asisten';
+        && get(userDoc(request.auth.uid)).data.role
+          in ['aslab', 'ASLAB'];
+    }
+
+    function isAsprak() {
+      return signedIn()
+        && exists(userDoc(request.auth.uid))
+        && get(userDoc(request.auth.uid)).data.role
+          in ['asisten', 'ASISTEN', 'asprak', 'ASPRAK'];
+    }
+
+    // Kompatibilitas untuk aturan lama yang membutuhkan role asisten.
+    function isAsisten() {
+      return isAslab() || isAsprak();
+    }
+
+    // Dokumen membership menggunakan ID: {labId}_{uid}.
+    function labMemberDoc(labId) {
+      return /databases/$(database)/documents/labMembers/$(labId + '_' + request.auth.uid);
+    }
+
+    // Memastikan Asprak memiliki membership aktif pada laboratorium.
+    function isAsprakOfLab(labId) {
+      return isAsprak()
+        && labId is string
+        && exists(labMemberDoc(labId))
+        && get(labMemberDoc(labId)).data.labId == labId
+        && get(labMemberDoc(labId)).data.userId == request.auth.uid
+        && get(labMemberDoc(labId)).data.peran == 'asprak'
+        && get(labMemberDoc(labId)).data.aktif == true;
+    }
+
+    // Aslab memiliki akses global, Asprak hanya ke lab miliknya.
+    function canManageLab(labId) {
+      return isAslab() || isAsprakOfLab(labId);
+    }
+
+    // Akses baca: pengguna lain tetap mengikuti aturan signedIn lama.
+    function canReadLab(labId) {
+      return signedIn()
+        && (!isAsprak() || isAsprakOfLab(labId));
+    }
+
+    function classPath(classId) {
+      return /databases/$(database)/documents/classes/$(classId);
+    }
+
+    function canManageClass(classId) {
+      return exists(classPath(classId))
+        && canManageLab(
+          get(classPath(classId)).data.get('labId', '')
+        );
     }
 
     function validStatusSesi() {
@@ -94,39 +145,112 @@ service cloud.firestore {
 
     // ---------- classes, members ----------
     match /classes/{classId} {
-      allow read: if signedIn();
-      allow write: if isAsisten();
+      // Asprak hanya membaca kelas dari lab membership aktif.
+      // Aslab dan praktikan tetap mengikuti akses sebelumnya.
+      allow read: if canReadLab(
+        resource.data.get('labId', '')
+      );
+
+      allow create: if isAslab()
+        || isAsprakOfLab(
+          request.resource.data.get('labId', '')
+        );
+
+      allow update: if canManageLab(
+          resource.data.get('labId', '')
+        )
+        && canManageLab(
+          request.resource.data.get('labId', '')
+        );
+
+      allow delete: if canManageLab(
+        resource.data.get('labId', '')
+      );
 
       match /members/{uid} {
-        allow read: if signedIn();
-        allow write: if isAsisten();
+        allow read: if signedIn()
+          && (
+            !isAsprak()
+            || canManageClass(classId)
+          );
+
+        allow write: if canManageClass(classId);
       }
     }
 
     // ---------- laboratories ----------
     match /laboratories/{labId} {
-      allow read: if signedIn();
-      allow write: if isAsisten();
+      allow read: if canReadLab(labId);
+
+      // Pengelolaan data laboratorium oleh Aslab.
+      allow create, update, delete: if isAslab();
+    }
+
+    // ---------- labMembers ----------
+    match /labMembers/{membershipId} {
+      // Aslab dapat membaca seluruh membership.
+      // Asprak hanya dapat membaca membership miliknya.
+      allow read: if isAslab()
+        || (
+          signedIn()
+          && resource.data.userId == request.auth.uid
+        );
+
+      // Keanggotaan laboratorium dikelola Aslab.
+      allow create, update, delete: if isAslab();
     }
 
     // ---------- schedules ----------
     match /schedules/{scheduleId} {
-      allow read: if signedIn();
-      allow write: if isAsisten();
+      allow read: if canReadLab(
+        resource.data.get('labId', '')
+      );
+
+      allow create: if isAslab()
+        || isAsprakOfLab(
+          request.resource.data.get('labId', '')
+        );
+
+      allow update: if canManageLab(
+          resource.data.get('labId', '')
+        )
+        && canManageLab(
+          request.resource.data.get('labId', '')
+        );
+
+      allow delete: if canManageLab(
+        resource.data.get('labId', '')
+      );
     }
 
     // ---------- sessions ----------
     match /sessions/{sessionId} {
-      allow read: if signedIn();
-      allow create: if isAsisten()
+      allow read: if canReadLab(
+        resource.data.get('labId', '')
+      );
+
+      allow create: if canManageLab(
+          request.resource.data.get('labId', '')
+        )
         && validStatusSesi();
-      allow update: if isAsisten()
+
+      allow update: if canManageLab(
+          resource.data.get('labId', '')
+        )
+        && canManageLab(
+          request.resource.data.get('labId', '')
+        )
         && validStatusSesi();
-      allow delete: if isAsisten();
+
+      allow delete: if canManageLab(
+        resource.data.get('labId', '')
+      );
 
       // PRESENSI PRAKTIKAN
       match /attendance/{uid} {
-        allow read: if isAsisten() || isOwner(uid);
+        allow read: if canManageLab(
+          sessionDoc(sessionId).get('labId', '')
+        ) || isOwner(uid);
 
         // CREATE PRESENSI     
         allow create: if (
@@ -195,8 +319,8 @@ service cloud.firestore {
 
           // Pembuatan dokumen oleh Asisten
           // ketika mengoreksi peserta menjadi Hadir.
-          isAsisten()
-          && request.resource.data.keys().hasOnly([
+          canManageLab(sessionDoc(sessionId).get('labId', ''))
+            && request.resource.data.keys().hasOnly([
             'uid',
             'nama',
             'status',
@@ -227,7 +351,9 @@ service cloud.firestore {
         // ----------------------------------------
         // UPDATE PRESENSI - KOREKSI STATUS OLEH ASISTEN
         // ----------------------------------------
-        allow update: if isAsisten()
+        allow update: if canManageLab(
+          sessionDoc(sessionId).get('labId', '')
+        )
           // Hanya field koreksi yang boleh berubah.
           // Field lokasi dan data presensi lama tetap dipertahankan.
           && request.resource.data.diff(resource.data)
@@ -251,10 +377,14 @@ service cloud.firestore {
         // ----------------------------------------
         match /auditLogs/{auditId} {
           // Asisten dan pemilik presensi dapat membaca riwayat.
-          allow read: if isAsisten() || isOwner(uid);
+          allow read: if canManageLab(
+            sessionDoc(sessionId).get('labId', '')
+          ) || isOwner(uid);
 
           // Membuat riwayat koreksi.
-          allow create: if isAsisten()
+          allow create: if canManageLab(
+            sessionDoc(sessionId).get('labId', '')
+          )
             && request.resource.data.keys().hasOnly([
               'previousStatus',
               'newStatus',
@@ -315,8 +445,9 @@ service cloud.firestore {
           allow update, delete: if false;
         }
 
-        // Delete lama tetap dipertahankan.
-        allow delete: if isAsisten();
+        allow delete: if canManageLab(
+          sessionDoc(sessionId).get('labId', '')
+        );
       }
     }
 
@@ -371,11 +502,12 @@ service cloud.firestore {
     // ID dokumen: {sessionId}_{uid}
     // Kategori AI hanya informasi pendukung.
     match /leaveRequests/{requestId} {
-      allow read: if isAsisten()
-        || (
-          signedIn()
-          && resource.data.uid == request.auth.uid
-        );
+      allow read: if (
+        signedIn()
+        && resource.data.uid == request.auth.uid
+      ) || canManageLab(
+        sessionDoc(resource.data.sessionId).get('labId', '')
+      );
 
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
@@ -433,7 +565,9 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
 
       // Hanya Asisten yang boleh memutuskan pengajuan izin.
-      allow update: if isAsisten()
+      allow update: if canManageLab(
+        sessionDoc(resource.data.sessionId).get('labId', '')
+      )
         && request.resource.data.diff(resource.data)
           .affectedKeys()
           .hasOnly([

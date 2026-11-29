@@ -27,7 +27,7 @@ import AttendanceStats from '@/features/assistant/components/attendance-stats';
 import { NO_EXCUSED, useExcusedBySession } from '@/features/assistant/hooks/use-session-attendance';
 
 import {
-  subscribeSchedules,
+  subscribeSchedulesByLabIds,
   type PracticumSchedule,
 } from '@/features/assistant/services/schedule-service';
 
@@ -38,7 +38,7 @@ import {
   createSession,
   deleteSession,
   openSession,
-  subscribeSessions,
+  subscribeSessionsByLabIds,
   updateSession,
   type SessionInput,
   type SessionRecord,
@@ -54,11 +54,10 @@ import { useTabBottomSpace } from '@/components/common/tab-screen';
 import { FONT } from '@/constants/fonts';
 import { useClassCodes } from '@/features/assistant/hooks/use-class-codes';
 import {
-  ensureDefaultLaboratories,
-  isLaboratoryId,
-  subscribeLaboratories,
-  type LaboratoryLocation,
-} from '@/features/assistant/services/laboratory-service';
+  subscribeAsprakLabIds,
+  subscribeAsprakLaboratories,
+  type AsprakLaboratory,
+} from '@/features/assistant/services/lab-access-service';
 import { withClassCode } from '@/features/assistant/utils/class-label';
 import { IconButton, IconButtonRow } from '@/components/common/IconButton';
 import { withNotificationNote } from '@/features/notifications/utils/dispatch-message';
@@ -102,7 +101,7 @@ function createEmptyForm(): SessionForm {
 
 function findMatchingLaboratoryId(
   locationText: string | undefined,
-  laboratories: LaboratoryLocation[],
+  laboratories: AsprakLaboratory[],
 ): string {
   const normalized = locationText?.trim().toLowerCase() ?? '';
   if (!normalized) return '';
@@ -168,13 +167,14 @@ export default function AssistantSessionsScreen() {
   const bottomSpace = useTabBottomSpace(40);
   // uid praktikan dengan izin diterima, per sesi (untuk kolom "Izin" di rekap).
   const excusedBySession = useExcusedBySession(true);
-  const classCodes = useClassCodes();
   const { profile, loading: authLoading } = useAuth();
 
   // DATA FIRESTORE
   const [schedules, setSchedules] = useState<PracticumSchedule[]>([]);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
-  const [laboratories, setLaboratories] = useState<LaboratoryLocation[]>([]);
+  const [laboratories, setLaboratories] = useState<AsprakLaboratory[]>([]);
+  const [asprakLabIds, setAsprakLabIds] = useState<string[]>([]);
+  const classCodes = useClassCodes(!authLoading, asprakLabIds);
 
   // LOADING
   const [loading, setLoading] = useState(true);
@@ -209,46 +209,65 @@ export default function AssistantSessionsScreen() {
   // ==========================================
 
   useEffect(() => {
-    if (authLoading) return;
-
-    if (!profile || profile.role !== 'asisten') {
-      setLoading(false);
-      setError('Halaman ini hanya dapat diakses oleh Asisten.');
-      return;
-    }
-
+  if (authLoading || labsLoading) {
     setLoading(true);
-    setError('');
+    return;
+  }
 
-    const unsubscribeSchedules = subscribeSchedules(
-      (data) => {
-        setSchedules(data);
-      },
-      (firebaseError) => {
-        console.error('Gagal mengambil jadwal:', firebaseError);
-        setError('Gagal mengambil daftar jadwal.');
-        setLoading(false);
-      },
+  if (!profile || profile.role !== 'asisten') {
+    setSchedules([]);
+    setSessions([]);
+    setLoading(false);
+    setError('Halaman ini hanya dapat diakses oleh Asisten.');
+    return;
+  }
+
+  if (asprakLabIds.length === 0) {
+    setSchedules([]);
+    setSessions([]);
+    setLoading(false);
+    setError(
+      'Akun Asprak belum memiliki keanggotaan laboratorium yang aktif.',
     );
+    return;
+  }
 
-    const unsubscribeSessions = subscribeSessions(
-      (data) => {
-        setSessions(data);
-        setLoading(false);
-        setError('');
-      },
-      (firebaseError) => {
-        console.error('Gagal mengambil sesi:', firebaseError);
-        setError('Gagal mengambil daftar sesi.');
-        setLoading(false);
-      },
-    );
+  setLoading(true);
+  setError('');
 
-    return () => {
-      unsubscribeSchedules();
-      unsubscribeSessions();
-    };
-  }, [profile, authLoading]);
+  const unsubscribeSchedules = subscribeSchedulesByLabIds(
+    asprakLabIds,
+    (data) => {
+      setSchedules(data);
+    },
+    (firebaseError) => {
+      console.error('Gagal mengambil jadwal:', firebaseError);
+      setError('Gagal mengambil daftar jadwal.');
+      setLoading(false);
+    },
+  );
+
+  // Sementara masih menggunakan listener lama.
+  // Listener sesi akan dibatasi berdasarkan labId pada langkah berikutnya.
+  const unsubscribeSessions = subscribeSessionsByLabIds(
+    asprakLabIds,
+    (data) => {
+      setSessions(data);
+      setLoading(false);
+      setError('');
+    },
+    (firebaseError) => {
+      console.error('Gagal mengambil sesi:', firebaseError);
+      setError('Gagal mengambil daftar sesi.');
+      setLoading(false);
+    },
+  );
+
+  return () => {
+    unsubscribeSchedules();
+    unsubscribeSessions();
+  };
+}, [profile, authLoading, asprakLabIds, labsLoading]);
 
   // ==========================================
   // MENGAMBIL LOKASI LABORATORIUM REAL-TIME
@@ -258,51 +277,81 @@ export default function AssistantSessionsScreen() {
     if (authLoading) return;
 
     if (!profile || profile.role !== 'asisten') {
+      setAsprakLabIds([]);
       setLaboratories([]);
       setLabsLoading(false);
       return;
     }
 
     let active = true;
-    let seeding = true;
+    let unsubscribeLaboratories: (() => void) | undefined;
+
     setLabsLoading(true);
     setLabsError('');
 
-    const unsubscribeLaboratories = subscribeLaboratories(
-      (data) => {
+    const unsubscribeMemberships = subscribeAsprakLabIds(
+      profile.uid,
+      (labIds) => {
         if (!active) return;
-        setLaboratories(data);
-        if (!seeding || data.length > 0) {
+
+        setAsprakLabIds(labIds);
+
+        unsubscribeLaboratories?.();
+        unsubscribeLaboratories = undefined;
+
+        if (labIds.length === 0) {
+          setLaboratories([]);
           setLabsLoading(false);
+          setLabsError(
+            'Akun Asprak belum memiliki keanggotaan laboratorium yang aktif.',
+          );
+          return;
         }
+
+        setLabsLoading(true);
+        setLabsError('');
+
+        unsubscribeLaboratories = subscribeAsprakLaboratories(
+          labIds,
+          (data) => {
+            if (!active) return;
+
+            setLaboratories(data);
+            setLabsLoading(false);
+            setLabsError('');
+          },
+          (firebaseError) => {
+            if (!active) return;
+
+            console.error(
+              'Gagal mengambil laboratorium Asprak:',
+              firebaseError,
+            );
+
+            setLabsError(firebaseError.message);
+            setLabsLoading(false);
+          },
+        );
       },
       (firebaseError) => {
         if (!active) return;
+
+        console.error(
+          'Gagal mengambil keanggotaan Asprak:',
+          firebaseError,
+        );
+
+        setAsprakLabIds([]);
+        setLaboratories([]);
         setLabsError(firebaseError.message);
         setLabsLoading(false);
       },
     );
 
-    ensureDefaultLaboratories()
-      .then(() => {
-        if (!active) return;
-        seeding = false;
-        setLabsLoading(false);
-      })
-      .catch((seedError: unknown) => {
-        if (!active) return;
-        seeding = false;
-        setLabsLoading(false);
-        setLabsError(
-          seedError instanceof Error
-            ? seedError.message
-            : 'Gagal memuat daftar lokasi laboratorium.',
-        );
-      });
-
     return () => {
       active = false;
-      unsubscribeLaboratories();
+      unsubscribeMemberships();
+      unsubscribeLaboratories?.();
     };
   }, [profile, authLoading, labRetryNonce]);
 
@@ -402,7 +451,7 @@ export default function AssistantSessionsScreen() {
       return;
     }
 
-    const hasStoredLab = Boolean(item.labId && isLaboratoryId(item.labId));
+    const hasStoredLab = Boolean(item.labId?.trim());
     const resolvedLabId = hasStoredLab
       ? (item.labId as string)
       : findMatchingLaboratoryId(item.labName ?? item.classRoom, laboratories);
@@ -481,7 +530,7 @@ export default function AssistantSessionsScreen() {
     }
 
     const selectedLab = laboratories.find((lab) => lab.id === form.labId);
-    if (!selectedLab || !isLaboratoryId(selectedLab.id)) {
+    if (!selectedLab) {
       setModalError('Pilih lokasi laboratorium terlebih dahulu.');
       return;
     }

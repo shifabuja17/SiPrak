@@ -21,6 +21,7 @@ export interface PracticumClass {
   nama: string;
   kode: string;
   deskripsi: string;
+  labId: string | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
   createdBy: string;
@@ -34,7 +35,30 @@ export interface ClassInput {
 
 const classesRef = collection(db, 'classes');
 
-// Validasi dan merapikan input sebelum disimpan.
+// ==========================================
+// MAPPING DATA KELAS
+// ==========================================
+
+function mapClassRecord(
+  id: string,
+  data: Record<string, any>,
+): PracticumClass {
+  return {
+    id,
+    nama: data.nama ?? '',
+    kode: data.kode ?? '',
+    deskripsi: data.deskripsi ?? '',
+    labId: typeof data.labId === 'string' ? data.labId : null,
+    createdAt: data.createdAt ?? null,
+    updatedAt: data.updatedAt ?? null,
+    createdBy: data.createdBy ?? '',
+  };
+}
+
+// ==========================================
+// VALIDASI INPUT
+// ==========================================
+
 function validateClassInput(input: ClassInput): ClassInput {
   const nama = input.nama.trim();
   const kode = input.kode.trim().toUpperCase();
@@ -54,7 +78,7 @@ function validateClassInput(input: ClassInput): ClassInput {
 
   if (!/^[A-Z0-9_-]{2,20}$/.test(kode)) {
     throw new Error(
-      'Kode kelas hanya boleh berisi huruf, angka, garis bawah, atau tanda hubung (2–20 karakter).'
+      'Kode kelas hanya boleh berisi huruf, angka, garis bawah, atau tanda hubung (2–20 karakter).',
     );
   }
 
@@ -65,20 +89,33 @@ function validateClassInput(input: ClassInput): ClassInput {
   return { nama, kode, deskripsi };
 }
 
-// Mencegah penggunaan kode kelas yang sama.
+function validateLabId(labId: string): string {
+  const validLabId = labId.trim();
+
+  if (!validLabId) {
+    throw new Error('ID laboratorium wajib diisi.');
+  }
+
+  return validLabId;
+}
+
+// ==========================================
+// VALIDASI KODE DUPLIKAT
+// ==========================================
+
 async function checkDuplicateCode(
   kode: string,
-  excludedId?: string
+  excludedId?: string,
 ): Promise<void> {
   const duplicateQuery = query(
     classesRef,
-    where('kode', '==', kode)
+    where('kode', '==', kode),
   );
 
   const snapshot = await getDocs(duplicateQuery);
 
   const isDuplicate = snapshot.docs.some(
-    (item) => item.id !== excludedId
+    (item) => item.id !== excludedId,
   );
 
   if (isDuplicate) {
@@ -86,58 +123,182 @@ async function checkDuplicateCode(
   }
 }
 
-// READ: Mendengarkan perubahan data kelas secara real-time.
+// ==========================================
+// MEMBACA SEMUA KELAS
+// KOMPATIBILITAS PEMANGGIL LAMA
+// ==========================================
+
 export function subscribeClasses(
   onData: (classes: PracticumClass[]) => void,
-  onError: (error: Error) => void
+  onError: (error: Error) => void,
 ): Unsubscribe {
   const classQuery = query(
     classesRef,
-    orderBy('nama', 'asc')
+    orderBy('nama', 'asc'),
   );
 
   return onSnapshot(
     classQuery,
     (snapshot) => {
-      const classes: PracticumClass[] = snapshot.docs.map(
-        (item) => {
-          const data = item.data();
-
-          return {
-            id: item.id,
-            nama: data.nama,
-            kode: data.kode,
-            deskripsi: data.deskripsi ?? '',
-            createdAt: data.createdAt ?? null,
-            updatedAt: data.updatedAt ?? null,
-            createdBy: data.createdBy,
-          };
-        }
+      const classes = snapshot.docs.map((item) =>
+        mapClassRecord(item.id, item.data()),
       );
 
       onData(classes);
     },
-    (error) => {
-      onError(error);
-    }
+    onError,
   );
 }
 
-// CREATE: Menambahkan kelas baru.
+// ==========================================
+// MEMBACA KELAS BERDASARKAN LABORATORIUM
+// FR-14
+// ==========================================
+
+export function subscribeClassesByLabIds(
+  labIds: string[],
+  onData: (classes: PracticumClass[]) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  const validLabIds = Array.from(
+    new Set(
+      labIds
+        .filter((labId) => typeof labId === 'string')
+        .map((labId) => labId.trim())
+        .filter((labId) => labId.length > 0),
+    ),
+  );
+
+  if (validLabIds.length === 0) {
+    onData([]);
+    return () => {};
+  }
+
+  let active = true;
+
+  const classesById = new Map<string, PracticumClass>();
+  const classIdsByLab = new Map<string, Set<string>>();
+  const readyLabIds = new Set<string>();
+
+  function emitClasses() {
+    if (!active || readyLabIds.size !== validLabIds.length) {
+      return;
+    }
+
+    const classes = Array.from(classesById.values()).sort(
+      (a, b) => a.nama.localeCompare(b.nama, 'id'),
+    );
+
+    onData(classes);
+  }
+
+  const unsubscribers = validLabIds.map((labId) => {
+    const labClassesQuery = query(
+      classesRef,
+      where('labId', '==', labId),
+    );
+
+    return onSnapshot(
+      labClassesQuery,
+      (snapshot) => {
+        if (!active) return;
+
+        const nextClassIds = new Set<string>();
+
+        snapshot.docs.forEach((item) => {
+          const data = item.data();
+
+          if (data.labId !== labId) return;
+
+          nextClassIds.add(item.id);
+          classesById.set(
+            item.id,
+            mapClassRecord(item.id, data),
+          );
+        });
+
+        // Membersihkan kelas yang sudah pindah atau dihapus.
+        const previousIds = classIdsByLab.get(labId);
+
+        previousIds?.forEach((classId) => {
+          if (!nextClassIds.has(classId)) {
+            classesById.delete(classId);
+          }
+        });
+
+        classIdsByLab.set(labId, nextClassIds);
+        readyLabIds.add(labId);
+
+        emitClasses();
+      },
+      (error) => {
+        if (active) onError(error);
+      },
+    );
+  });
+
+  return () => {
+    active = false;
+
+    unsubscribers.forEach((unsubscribe) => unsubscribe());
+
+    classesById.clear();
+    classIdsByLab.clear();
+    readyLabIds.clear();
+  };
+}
+
+// ==========================================
+// MEMBACA SATU KELAS BERDASARKAN ID
+// ==========================================
+
+export function subscribeClassById(
+  classId: string,
+  onData: (item: PracticumClass | null) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  const validClassId = classId.trim();
+
+  if (!validClassId) {
+    onError(new Error('ID kelas tidak valid.'));
+    return () => {};
+  }
+
+  return onSnapshot(
+    doc(db, 'classes', validClassId),
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData(null);
+        return;
+      }
+
+      onData(mapClassRecord(snapshot.id, snapshot.data()));
+    },
+    onError,
+  );
+}
+
+// ==========================================
+// CREATE
+// ==========================================
+
 export async function createClass(
   input: ClassInput,
-  createdBy: string
+  createdBy: string,
+  labId: string,
 ): Promise<string> {
   if (!createdBy.trim()) {
     throw new Error('Identitas asisten tidak ditemukan.');
   }
 
   const validInput = validateClassInput(input);
+  const validLabId = validateLabId(labId);
 
   await checkDuplicateCode(validInput.kode);
 
   const newClass = await addDoc(classesRef, {
     ...validInput,
+    labId: validLabId,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
     createdBy,
@@ -146,28 +307,37 @@ export async function createClass(
   return newClass.id;
 }
 
-// UPDATE: Mengubah informasi kelas.
+// ==========================================
+// UPDATE
+// ==========================================
+
 export async function updateClass(
   classId: string,
-  input: ClassInput
+  input: ClassInput,
+  labId: string,
 ): Promise<void> {
   if (!classId.trim()) {
     throw new Error('ID kelas tidak valid.');
   }
 
   const validInput = validateClassInput(input);
+  const validLabId = validateLabId(labId);
 
   await checkDuplicateCode(validInput.kode, classId);
 
   await updateDoc(doc(db, 'classes', classId), {
     ...validInput,
+    labId: validLabId,
     updatedAt: serverTimestamp(),
   });
 }
 
-// DELETE: Menghapus kelas jika belum memiliki relasi data.
+// ==========================================
+// DELETE
+// ==========================================
+
 export async function deleteClass(
-  classId: string
+  classId: string,
 ): Promise<void> {
   if (!classId.trim()) {
     throw new Error('ID kelas tidak valid.');
@@ -177,12 +347,12 @@ export async function deleteClass(
     db,
     'classes',
     classId,
-    'members'
+    'members',
   );
 
   const schedulesQuery = query(
     collection(db, 'schedules'),
-    where('classId', '==', classId)
+    where('classId', '==', classId),
   );
 
   const [membersSnapshot, schedulesSnapshot] =
@@ -193,13 +363,13 @@ export async function deleteClass(
 
   if (!membersSnapshot.empty) {
     throw new Error(
-      'Kelas tidak dapat dihapus karena masih memiliki peserta. Hapus atau pindahkan peserta terlebih dahulu.'
+      'Kelas tidak dapat dihapus karena masih memiliki peserta. Hapus atau pindahkan peserta terlebih dahulu.',
     );
   }
 
   if (!schedulesSnapshot.empty) {
     throw new Error(
-      'Kelas tidak dapat dihapus karena masih memiliki jadwal praktikum.'
+      'Kelas tidak dapat dihapus karena masih memiliki jadwal praktikum.',
     );
   }
 
