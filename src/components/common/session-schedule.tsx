@@ -14,6 +14,7 @@ import { MetaLine } from '@/features/praktikan/ui/praktikan-ui';
 import { formatMeetingTitle } from '@/features/praktikan/utils/format';
 import { formatClock, formatSessionDate } from '@/utils/session-time';
 import { BORDER_COLOR } from '@/constants/colors';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 /**
  * Komponen jadwal yang dipakai bersama beranda Praktikan dan Asisten:
@@ -528,17 +529,10 @@ const styles = StyleSheet.create({
 
   // Daftar sesi
   dayEmpty: {
-    backgroundColor: '#FFFFFF',
-    borderColor: BORDER_COLOR,
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 20,
+    ...EMPTY_CARD,
   },
   dayEmptyText: {
-    fontFamily: FONT.regular,
-    color: COLORS.muted,
-    fontSize: 14,
-    textAlign: 'center',
+    ...EMPTY_TEXT,
   },
   dayGroup: {
     gap: 10,

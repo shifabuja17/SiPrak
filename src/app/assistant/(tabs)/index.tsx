@@ -20,7 +20,8 @@ import { useAuth } from '@/context/AuthContext';
 import { useAssistantSessions } from '@/features/assistant/state/assistant-sessions-context';
 import type { PracticumSession } from '@/features/assistant/types';
 import { TAB_BAR_SPACE } from '@/features/praktikan/ui/praktikan-ui';
-import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { PAGE_BG } from '@/constants/colors';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 function statusChip(session: PracticumSession): { label: string; live: boolean } {
   if (session.status === 'dibuka') return { label: 'Berlangsung', live: true };
@@ -176,24 +177,12 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   emptyCard: {
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    borderColor: BORDER_COLOR,
-    borderRadius: 20,
-    borderWidth: 1,
-    gap: 8,
-    padding: 20,
+    ...EMPTY_CARD,
   },
   emptyTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 16,
+    ...EMPTY_TITLE,
   },
   emptyText: {
-    fontFamily: FONT.regular,
-    color: '#5F5F66',
-    fontSize: 13,
-    lineHeight: 19,
-    textAlign: 'center',
+    ...EMPTY_TEXT,
   },
 });

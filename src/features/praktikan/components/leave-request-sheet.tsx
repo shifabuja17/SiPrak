@@ -66,16 +66,20 @@ const SESSION_STATUS_LABELS: Record<FirestoreSessionStatus, string> = {
 };
 
 function getSessionBlockReason(
-  sessionId: string,
+  session: PraktikanSession,
   attendanceBySessionId: Record<string, SessionAttendanceDoc | null | undefined>,
   leaveBySessionId: Record<string, LeaveRequestDoc | null | undefined>,
 ): string | null {
-  if (attendanceBySessionId[sessionId]) {
+  if (attendanceBySessionId[session.id]) {
     return 'Sudah tercatat hadir pada sesi ini';
   }
 
-  const existingLeave = leaveBySessionId[sessionId];
+  const existingLeave = leaveBySessionId[session.id];
   if (existingLeave) {
+    // Izin yang ditolak boleh diajukan ulang selama sesinya belum selesai.
+    if (existingLeave.status === 'ditolak') {
+      return session.status === 'ditutup' ? 'Sesi sudah selesai, izin tidak dapat diajukan ulang' : null;
+    }
     return `Izin sudah diajukan (${LEAVE_STATUS_LABELS[existingLeave.status]})`;
   }
 
@@ -141,7 +145,7 @@ export function LeaveRequestSheet({
 
   const autoSelectedSession = !preselectedSession
     ? sessions.find(
-        (item) => getSessionBlockReason(item.id, attendanceBySessionId, leaveBySessionId) === null,
+        (item) => getSessionBlockReason(item, attendanceBySessionId, leaveBySessionId) === null,
       ) ?? null
     : null;
 
@@ -151,8 +155,10 @@ export function LeaveRequestSheet({
       autoSelectedSession;
 
   const activeBlockReason = activeSession
-    ? getSessionBlockReason(activeSession.id, attendanceBySessionId, leaveBySessionId)
+    ? getSessionBlockReason(activeSession, attendanceBySessionId, leaveBySessionId)
     : null;
+
+  const isResubmit = activeSession ? leaveBySessionId[activeSession.id]?.status === 'ditolak' : false;
 
   const trimmedLength = alasan.trim().length;
   const validationError = validateLeaveReason(alasan);
@@ -167,7 +173,7 @@ export function LeaveRequestSheet({
   const hasEligibleSession = preselectedSession
     ? activeBlockReason === null
     : sessions.some(
-        (item) => getSessionBlockReason(item.id, attendanceBySessionId, leaveBySessionId) === null,
+        (item) => getSessionBlockReason(item, attendanceBySessionId, leaveBySessionId) === null,
       );
 
   const isFormBlocked = Boolean(dependencyError) || !activeSession || activeBlockReason !== null;
@@ -258,7 +264,7 @@ export function LeaveRequestSheet({
           <View style={styles.handle} />
 
           <View style={styles.sheetHeader}>
-            <Text style={styles.title}>Ajukan Izin Praktikum</Text>
+            <Text style={styles.title}>{isResubmit ? 'Ajukan Ulang Izin' : 'Ajukan Izin Praktikum'}</Text>
             <Text style={styles.subtitle}>
               Tuliskan alasan ketidakhadiran Anda untuk ditinjau oleh Asisten Praktikum.
             </Text>
@@ -324,7 +330,7 @@ export function LeaveRequestSheet({
                   <View style={styles.sessionList}>
                     {sessions.map((item) => {
                       const blockReason = getSessionBlockReason(
-                        item.id,
+                        item,
                         attendanceBySessionId,
                         leaveBySessionId,
                       );

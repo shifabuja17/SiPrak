@@ -59,6 +59,7 @@ import {
   type LabMember,
 } from '@/services/lab-members-service';
 import type { Laboratory } from '@/types/laboratory';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 type AsprakInsertMode = 'single' | 'bulk';
 
@@ -666,7 +667,7 @@ export default function AsprakInsertScreen() {
                       ? 'Asprak Tidak Ditemukan'
                       : 'Belum Ada Akun Asprak'}
                   </Text>
-                  <Text style={styles.mutedText}>
+                  <Text style={styles.emptyText}>
                     {searchQuery.trim()
                       ? 'Coba kata kunci nama, NIM, atau email lain.'
                       : 'Belum ada pengguna terdaftar dengan role ASPRAK di Firestore.'}
@@ -744,7 +745,7 @@ export default function AsprakInsertScreen() {
           ) : (
             <SoftCard style={styles.emptyCard}>
               <Text style={styles.emptyTitle}>Menunggu File Unggahan Asprak</Text>
-              <Text style={styles.mutedText}>
+              <Text style={styles.emptyText}>
                 Unduh template Asprak di atas, isi daftar email & nama (NIM
                 opsional), lalu unggah file `.csv` atau `.xlsx` untuk direview
                 sebelum disimpan.
@@ -1018,14 +1019,13 @@ const styles = StyleSheet.create({
     minHeight: 42,
   },
   emptyCard: {
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 24,
+    ...EMPTY_CARD,
   },
   emptyTitle: {
-    color: UI.ink,
-    fontFamily: FONT.bold,
-    fontSize: 15,
+    ...EMPTY_TITLE,
+  },
+  emptyText: {
+    ...EMPTY_TEXT,
   },
   successBanner: {
     backgroundColor: '#FFF7ED',

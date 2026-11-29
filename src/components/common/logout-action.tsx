@@ -42,7 +42,14 @@ function AlertIcon() {
  * Tombol "Keluar dari Akun" beserta modal konfirmasinya. Dipakai di profil
  * Praktikan dan Asisten supaya tampilannya sama.
  */
-export default function LogoutAction({ disabled = false }: { disabled?: boolean }) {
+export default function LogoutAction({
+  disabled = false,
+  variant = 'pill',
+}: {
+  disabled?: boolean;
+  /** `block`: tombol merah 40pt radius 14 sesuai frame Figma Profil Praktikan. */
+  variant?: 'pill' | 'block';
+}) {
   const { logout } = useAuth();
   const [visible, setVisible] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -70,10 +77,16 @@ export default function LogoutAction({ disabled = false }: { disabled?: boolean 
           setError('');
           setVisible(true);
         }}
-        style={({ pressed }) => [styles.logoutButton, pressed && styles.pressed]}
+        style={({ pressed }) => [
+          styles.logoutButton,
+          variant === 'block' && styles.logoutBlock,
+          pressed && styles.pressed,
+        ]}
       >
-        <LogoutIcon />
-        <Text style={styles.logoutButtonText}>Keluar dari Akun</Text>
+        <LogoutIcon size={variant === 'block' ? 20 : 19} />
+        <Text style={[styles.logoutButtonText, variant === 'block' && styles.logoutBlockText]}>
+          Keluar dari Akun
+        </Text>
       </Pressable>
 
       <Modal
@@ -139,6 +152,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: 50,
     paddingHorizontal: 15,
+  },
+  logoutBlock: {
+    backgroundColor: '#FF383C',
+    borderRadius: 14,
+    minHeight: 40,
+  },
+  logoutBlockText: {
+    fontSize: 16,
+    letterSpacing: -0.4,
   },
   logoutButtonText: {
     fontFamily: FONT.bold,

@@ -15,7 +15,6 @@ import {
   StatusBar,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import MapView, {
@@ -27,7 +26,6 @@ import MapView, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Circle as SvgCircle } from 'react-native-svg';
 
-import StatusBadge from '@/components/common/StatusBadge';
 import { FONT } from '@/constants/fonts';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -38,14 +36,13 @@ import {
 import { TAB_BAR_SPACE } from '@/features/praktikan/ui/praktikan-ui';
 import { useLabRealtimeActivities } from '@/hooks/use-lab-realtime-activities';
 import { useUserLocationTracking } from '@/hooks/use-user-location-tracking';
-import type {
-  LabActivityItem,
-  LabActivitySessionStatus,
-} from '@/services/lab-activities-service';
 import { openAppLocationSettings } from '@/services/location-service';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 
+import { FigmaIcon } from '@/components/common/FigmaIcon';
+import LabDetailCard from '@/features/maps/lab-detail-card';
 import MapsUnavailable from '@/features/maps/maps-unavailable';
+import HistoryHeader, { useArtHeaderHeight } from '@/features/praktikan/components/history-header';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
 import { isAslabRole } from '@/types/user';
 
@@ -145,19 +142,6 @@ function LabChipStrip({
   );
 }
 
-function CloseIcon() {
-  return (
-    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M6 6L18 18M18 6L6 18"
-        stroke="#444444"
-        strokeWidth={2.2}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
 /** Ikon roda gigi untuk tombol "Atur Lokasi". */
 function SettingsIcon() {
   return (
@@ -174,254 +158,6 @@ function SettingsIcon() {
   );
 }
 
-/** Ikon pin lokasi merah untuk tombol "Pusatkan". */
-function PinIcon() {
-  return (
-    <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M12 21C12 21 19 14.9 19 9.5C19 5.4 15.9 2.5 12 2.5C8.1 2.5 5 5.4 5 9.5C5 14.9 12 21 12 21Z"
-        stroke="#E00000"
-        strokeWidth={1.9}
-        strokeLinejoin="round"
-      />
-      <SvgCircle cx={12} cy={9.5} r={2.6} stroke="#E00000" strokeWidth={1.9} />
-    </Svg>
-  );
-}
-
-function MyLocationIcon({ color = '#0284C7', size = 16 }: { color?: string; size?: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <SvgCircle
-        cx={12}
-        cy={12}
-        r={7}
-        stroke={color}
-        strokeWidth={2}
-      />
-      <SvgCircle cx={12} cy={12} r={2.5} fill={color} />
-      <Path
-        d="M12 2V5M12 19V22M2 12H5M19 12H22"
-        stroke={color}
-        strokeWidth={2}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
-function ActivityStatusBadge({
-  status,
-}: {
-  status: LabActivitySessionStatus;
-}) {
-  if (status === 'jadwal_rutin') {
-    return (
-      <View style={styles.routineBadge}>
-        <Text style={styles.routineBadgeText}>TERJADWAL</Text>
-      </View>
-    );
-  }
-
-  return <StatusBadge status={status} />;
-}
-
-function LabActivityBox({
-  sectionTitle,
-  item,
-  emptyMessage,
-  extraCount = 0,
-  isOngoing = false,
-}: {
-  sectionTitle: string;
-  item: LabActivityItem | null;
-  emptyMessage: string;
-  extraCount?: number;
-  isOngoing?: boolean;
-}) {
-  return (
-    <View style={styles.activityGroup}>
-      <View style={styles.activityGroupHeader}>
-        <Text style={styles.activityGroupTitle}>{sectionTitle}</Text>
-        {extraCount > 0 ? (
-          <Text style={styles.activityExtraCount}>+{extraCount} lainnya</Text>
-        ) : null}
-      </View>
-
-      {item ? (
-        <View
-          style={[
-            styles.activityItemCard,
-            isOngoing && styles.activityItemCardOngoing,
-          ]}
-        >
-          <View style={styles.activityItemHeader}>
-            <Text style={styles.activityPracticumName}>
-              {item.practicumName}
-            </Text>
-            <ActivityStatusBadge status={item.status} />
-          </View>
-
-          <View style={styles.activityMetaList}>
-            <View style={styles.activityMetaRow}>
-              <Text style={styles.activityMetaLabel}>Kelas</Text>
-              <Text style={styles.activityMetaValue}>{item.className}</Text>
-            </View>
-
-            <View style={styles.activityMetaRow}>
-              <Text style={styles.activityMetaLabel}>Waktu</Text>
-              <Text style={styles.activityMetaValue}>{item.scheduleTime}</Text>
-            </View>
-          </View>
-        </View>
-      ) : (
-        <View style={styles.activityEmptyCard}>
-          <Text style={styles.activityEmptyText}>{emptyMessage}</Text>
-        </View>
-      )}
-    </View>
-  );
-}
-
-function LabDetailCard({
-  lab,
-  onClose,
-  ongoingActivity,
-  nextActivity,
-  ongoingCount,
-  upcomingCount,
-  activitiesLoading,
-  activitiesError,
-  onRetryActivities,
-}: {
-  lab: LaboratoryLocation;
-  onClose: () => void;
-  ongoingActivity: LabActivityItem | null;
-  nextActivity: LabActivityItem | null;
-  ongoingCount: number;
-  upcomingCount: number;
-  activitiesLoading: boolean;
-  activitiesError: string | null;
-  onRetryActivities: () => void;
-}) {
-  const { height: windowHeight } = useWindowDimensions();
-  const cardMaxHeight = Math.max(
-    260,
-    Math.min(440, Math.round(windowHeight * 0.54)),
-  );
-
-  return (
-    <View style={[styles.detailCard, { maxHeight: cardMaxHeight }]}>
-      <View style={styles.detailHandle} />
-
-      {/* HEADER PANEL TETAP DI ATAS AGAR TOMBOL TUTUP TIDAK PERNAH TERTUTUP SCROLL */}
-      <View style={styles.detailHeader}>
-        <View style={styles.detailTitleGroup}>
-          <Text style={styles.detailEyebrow}>DETAIL LABORATORIUM</Text>
-          <Text style={styles.detailName}>{lab.name}</Text>
-        </View>
-
-        <Pressable
-          accessibilityLabel="Tutup detail laboratorium"
-          accessibilityRole="button"
-          hitSlop={8}
-          onPress={onClose}
-          style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
-        >
-          <CloseIcon />
-        </Pressable>
-      </View>
-
-      <ScrollView
-        style={styles.detailScroll}
-        contentContainerStyle={styles.detailScrollContent}
-        showsVerticalScrollIndicator
-        nestedScrollEnabled
-      >
-        <View style={styles.metricBox}>
-          <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>LATITUDE</Text>
-            <Text style={styles.metricValue}>{lab.latitude.toFixed(6)}</Text>
-          </View>
-
-          <View style={styles.metricDivider} />
-
-          <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>LONGITUDE</Text>
-            <Text style={styles.metricValue}>{lab.longitude.toFixed(6)}</Text>
-          </View>
-
-          <View style={styles.metricDivider} />
-
-          <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>RADIUS PRESENSI</Text>
-            <Text style={styles.metricValue}>{lab.radius} meter</Text>
-          </View>
-        </View>
-
-        <View style={styles.activitiesContainer}>
-          <Text style={styles.activitiesSectionHeading}>
-            Aktivitas Praktikum
-          </Text>
-
-          {activitiesLoading ? (
-            <View style={styles.activitiesLoadingBox}>
-              <View style={styles.activitiesLoadingHeader}>
-                <ActivityIndicator size="small" color="#000000" />
-                <Text style={styles.activitiesStateText}>
-                  Memuat aktivitas praktikum...
-                </Text>
-              </View>
-              <View style={styles.activitySkeletonRow}>
-                <View style={styles.activitySkeletonLineWide} />
-                <View style={styles.activitySkeletonLineShort} />
-              </View>
-            </View>
-          ) : activitiesError ? (
-            <View style={styles.activitiesErrorBox}>
-              <View style={styles.activitiesErrorTextGroup}>
-                <Text style={styles.activitiesErrorTitle}>
-                  Gagal Memuat Aktivitas
-                </Text>
-                <Text style={styles.activitiesErrorText}>
-                  {activitiesError}
-                </Text>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                onPress={onRetryActivities}
-                style={({ pressed }) => [
-                  styles.activitiesRetryButton,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.activitiesRetryText}>Coba Lagi</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <View style={styles.activitiesListGap}>
-              <LabActivityBox
-                sectionTitle="Sedang Berlangsung"
-                item={ongoingActivity}
-                emptyMessage="Tidak ada praktikum yang sedang berlangsung saat ini."
-                extraCount={Math.max(0, ongoingCount - 1)}
-                isOngoing
-              />
-
-              <LabActivityBox
-                sectionTitle="Praktikum Berikutnya"
-                item={nextActivity}
-                emptyMessage="Belum ada jadwal praktikum berikutnya di laboratorium ini."
-                extraCount={Math.max(0, upcomingCount - 1)}
-              />
-            </View>
-          )}
-        </View>
-      </ScrollView>
-    </View>
-  );
-}
-
 /**
  * Google Maps di Android butuh API key yang ditanam saat build. Tanpa key, MapView
  * langsung crash di sisi native (tidak bisa ditangkap error boundary JS), jadi key
@@ -435,12 +171,12 @@ function isGoogleMapsUnavailable(): boolean {
 }
 
 export default function MapsScreen() {
+  if (Platform.OS === 'web') {
+    return <MapsUnavailable message="Peta laboratorium hanya dapat diakses melalui aplikasi SiPrak di Android atau iOS" />;
+  }
   if (isGoogleMapsUnavailable()) {
     return (
-      <MapsUnavailable
-        title="Peta Belum Dapat Dimuat"
-        message="Aplikasi ini belum dikonfigurasi dengan API key Google Maps, jadi peta laboratorium belum bisa ditampilkan."
-      />
+      <MapsUnavailable message="Peta laboratorium belum dapat dimuat karena aplikasi belum dikonfigurasi dengan API key Google Maps" />
     );
   }
 
@@ -448,6 +184,7 @@ export default function MapsScreen() {
 }
 
 function LabMap() {
+  const headerHeight = useArtHeaderHeight();
   const {
     user,
     role,
@@ -837,9 +574,10 @@ function LabMap() {
           pressed && styles.pressed,
         ]}
       >
-        <MyLocationIcon
+        <FigmaIcon
+          name="gpsBold"
           size={22}
-          color={userLocation && isLocationServiceEnabled ? '#0284C7' : '#8E8E93'}
+          color={userLocation && isLocationServiceEnabled ? '#65D0F4' : '#8E8E93'}
         />
       </Pressable>
 
@@ -850,7 +588,7 @@ function LabMap() {
         disabled={validLaboratories.length === 0 && !mapReady}
         style={({ pressed }) => [styles.fab, pressed && styles.pressed]}
       >
-        <PinIcon />
+        <FigmaIcon name="locationBold" size={24} color="#FF383C" />
       </Pressable>
     </View>
   );
@@ -1176,65 +914,19 @@ function LabMap() {
         )}
       </View>
 
-      {/* OVERLAY ATAS YANG MELAYANG DI ATAS PETA (judul, peringatan, chip lab, status GPS) */}
+      {/* HEADER (desain Figma "PETA LABORATORIUM"): biru dengan pola HEXAGONS */}
+      {Platform.OS !== 'web' ? (
+        <View style={styles.headerOverlay}>
+          <HistoryHeader title="Peta Laboratorium" art="hexagons" />
+        </View>
+      ) : null}
+
+      {/* PERINGATAN DI BAWAH HEADER (galat data, izin lokasi, GPS) */}
       {Platform.OS !== 'web' ? (
         <View
           pointerEvents="box-none"
-          style={[styles.topOverlay, { paddingTop: insets.top + 10 }]}
+          style={[styles.topOverlay, { paddingTop: headerHeight + 10 }]}
         >
-          {/* JUDUL + STATUS GPS DALAM SATU BARIS */}
-          <View style={styles.headerRow} pointerEvents="box-none">
-            <Text style={styles.floatingTitle} accessibilityRole="header" numberOfLines={1}>
-              Peta Laboratorium
-            </Text>
-
-              {locationPermissionStatus === 'denied' ? (
-                <View
-                  style={[
-                    styles.gpsStatusPill,
-                    styles.gpsWarningPill,
-                    styles.floatingChipShadow,
-                  ]}
-                >
-                  <View style={styles.gpsOffDot} />
-                  <Text numberOfLines={1} style={styles.gpsStatusText}>
-                    Izin lokasi ditolak
-                  </Text>
-                </View>
-              ) : !isLocationServiceEnabled ? (
-                <View
-                  style={[
-                    styles.gpsStatusPill,
-                    styles.gpsWarningPill,
-                    styles.floatingChipShadow,
-                  ]}
-                >
-                  <View style={styles.gpsOffDot} />
-                  <Text numberOfLines={1} style={styles.gpsStatusText}>
-                    GPS nonaktif
-                  </Text>
-                </View>
-              ) : locationPermissionStatus === 'granted' &&
-                isSearchingLocation &&
-                !userLocation ? (
-                <View style={[styles.gpsStatusPill, styles.floatingChipShadow]}>
-                  <ActivityIndicator size="small" color="#0284C7" />
-                  <Text numberOfLines={1} style={styles.gpsStatusText}>
-                    Mencari lokasi Anda...
-                  </Text>
-                </View>
-              ) : userLocation ? (
-                <View style={[styles.gpsStatusPill, styles.floatingChipShadow]}>
-                  <View style={styles.gpsLiveDot} />
-                  <Text numberOfLines={1} style={styles.gpsStatusText}>
-                    {userLocation.accuracy !== null
-                      ? `GPS ±${Math.round(userLocation.accuracy)} m`
-                      : 'GPS aktif'}
-                  </Text>
-                </View>
-              ) : null}
-          </View>
-
           {/* BANNER ERROR PARSIAL */}
           {error && validLaboratories.length > 0 ? (
             <View style={styles.inlineErrorBanner}>
@@ -1332,7 +1024,6 @@ function LabMap() {
             </View>
           ) : null}
 
-
           {/* FEEDBACK RINGAN SAAT TOMBOL LOKASI SAYA DITEKAN */}
         {locationFeedback ? (
           <View
@@ -1366,16 +1057,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderColor: BORDER_COLOR,
-    borderRadius: 26,
+    borderRadius: 24.5,
     borderWidth: 1,
     elevation: 6,
-    height: 52,
+    height: 49,
     justifyContent: 'center',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.16,
     shadowRadius: 8,
-    width: 52,
+    width: 49,
   },
   inlineErrorBanner: {
     alignItems: 'center',
@@ -1480,11 +1171,11 @@ const styles = StyleSheet.create({
   },
   labChip: {
     backgroundColor: '#FFFFFF',
-    borderColor: BORDER_COLOR,
+    borderColor: '#F47321',
     borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
   },
   floatingChipShadow: {
     elevation: 3,
@@ -1498,9 +1189,10 @@ const styles = StyleSheet.create({
     borderColor: '#F47321',
   },
   labChipText: {
-    fontFamily: FONT.bold,
-    color: '#111111',
-    fontSize: 12,
+    fontFamily: FONT.semibold,
+    color: '#F47321',
+    fontSize: 12.5,
+    letterSpacing: -0.2,
   },
   labChipTextSelected: {
     color: '#FFFFFF',
@@ -1515,273 +1207,13 @@ const styles = StyleSheet.create({
     zIndex: 4,
   },
   floatingDetailContainer: {
-    // Di atas navbar melayang (TAB_BAR_SPACE dikurangi sedikit napas).
+    // Di atas navbar melayang (TAB_BAR_SPACE dikurangi sedikit napas); lebar 350 seperti desain.
     bottom: TAB_BAR_SPACE - 12,
-    left: 14,
+    left: 26,
     position: 'absolute',
-    right: 14,
+    right: 26,
     zIndex: 4,
   },
-  detailCard: {
-    backgroundColor: '#FFFFFF',
-    borderColor: BORDER_COLOR,
-    borderRadius: 22,
-    borderWidth: 1,
-    elevation: 8,
-    gap: 10,
-    paddingBottom: 14,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.14,
-    shadowRadius: 10,
-  },
-  detailHandle: {
-    alignSelf: 'center',
-    backgroundColor: '#DDDDDD',
-    borderRadius: 3,
-    height: 4,
-    width: 38,
-  },
-  detailHeader: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: 10,
-    justifyContent: 'space-between',
-  },
-  detailScroll: {
-    flexShrink: 1,
-  },
-  detailScrollContent: {
-    gap: 12,
-    paddingBottom: 2,
-  },
-  detailTitleGroup: {
-    flex: 1,
-    gap: 3,
-  },
-  detailEyebrow: {
-    fontFamily: FONT.bold,
-    color: '#777777',
-    fontSize: 10,
-    letterSpacing: 1,
-  },
-  detailName: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    fontSize: 18,
-    lineHeight: 24,
-  },
-  closeButton: {
-    alignItems: 'center',
-    backgroundColor: '#F1F1F3',
-    borderRadius: 18,
-    height: 34,
-    justifyContent: 'center',
-    width: 34,
-  },
-  metricBox: {
-    backgroundColor: '#F1F1F3',
-    borderRadius: 12,
-    flexDirection: 'row',
-    padding: 12,
-  },
-  metricItem: {
-    flex: 1,
-    gap: 4,
-  },
-  metricDivider: {
-    backgroundColor: '#DCDCE0',
-    marginHorizontal: 8,
-    width: 1,
-  },
-  metricLabel: {
-    fontFamily: FONT.extrabold,
-    color: '#777777',
-    fontSize: 10,
-    letterSpacing: 0.4,
-  },
-  metricValue: {
-    fontFamily: FONT.bold,
-    color: '#000000',
-    fontSize: 12,
-  },
-  activitiesContainer: {
-    gap: 8,
-  },
-  activitiesSectionHeading: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    fontSize: 13,
-  },
-  activitiesListGap: {
-    gap: 10,
-  },
-  activitiesLoadingBox: {
-    backgroundColor: '#F8F8FA',
-    borderColor: BORDER_COLOR,
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 10,
-    padding: 12,
-  },
-  activitiesLoadingHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 8,
-  },
-  activitySkeletonRow: {
-    gap: 6,
-  },
-  activitySkeletonLineWide: {
-    backgroundColor: '#E5E5EA',
-    borderRadius: 6,
-    height: 11,
-    width: '78%',
-  },
-  activitySkeletonLineShort: {
-    backgroundColor: '#ECECF0',
-    borderRadius: 6,
-    height: 10,
-    width: '48%',
-  },
-  activitiesStateText: {
-    fontFamily: FONT.semibold,
-    color: '#555555',
-    flex: 1,
-    fontSize: 12,
-  },
-  activitiesErrorBox: {
-    alignItems: 'center',
-    backgroundColor: '#FEE2E2',
-    borderColor: '#FCA5A5',
-    borderRadius: 12,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 10,
-    padding: 12,
-  },
-  activitiesErrorTextGroup: {
-    flex: 1,
-    gap: 2,
-  },
-  activitiesErrorTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#991B1B',
-    fontSize: 12,
-  },
-  activitiesErrorText: {
-    fontFamily: FONT.regular,
-    color: '#991B1B',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  activitiesRetryButton: {
-    backgroundColor: '#991B1B',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  activitiesRetryText: {
-    fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 11,
-  },
-  activityGroup: {
-    gap: 5,
-  },
-  activityGroupHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  activityGroupTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#444444',
-    fontSize: 11,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-  },
-  activityExtraCount: {
-    fontFamily: FONT.semibold,
-    color: '#666666',
-    fontSize: 11,
-  },
-  activityItemCard: {
-    backgroundColor: '#F8F8FA',
-    borderColor: BORDER_COLOR,
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 8,
-    padding: 11,
-  },
-  activityItemCardOngoing: {
-    backgroundColor: '#F0FDF4',
-    borderColor: '#BBF7D0',
-  },
-  activityItemHeader: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'space-between',
-  },
-  activityPracticumName: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    flex: 1,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  activityMetaList: {
-    gap: 4,
-  },
-  activityMetaRow: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'space-between',
-  },
-  activityMetaLabel: {
-    fontFamily: FONT.semibold,
-    color: '#666666',
-    fontSize: 12,
-  },
-  activityMetaValue: {
-    fontFamily: FONT.bold,
-    color: '#111111',
-    flex: 1,
-    fontSize: 12,
-    textAlign: 'right',
-  },
-  activityEmptyCard: {
-    backgroundColor: '#F8F8FA',
-    borderColor: BORDER_COLOR,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  activityEmptyText: {
-    fontFamily: FONT.regular,
-    color: '#666666',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  routineBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#E0F2FE',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  routineBadgeText: {
-    fontFamily: FONT.bold,
-    color: '#0369A1',
-    fontSize: 11,
-    letterSpacing: 0.3,
-  },
-
   // OVERLAY STATES
   overlayCenter: {
     alignItems: 'center',
@@ -2042,6 +1474,13 @@ const styles = StyleSheet.create({
   root: {
     backgroundColor: PAGE_BG,
     flex: 1,
+  },
+  headerOverlay: {
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    zIndex: 7,
   },
   topOverlay: {
     gap: 10,

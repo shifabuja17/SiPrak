@@ -28,6 +28,7 @@ import { formatClock } from '@/utils/session-time';
 
 import { CheckIcon, WalletIcon } from './praktikan-home-icons';
 import MonthPickerSheet from './month-picker-sheet';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 /**
  * Beranda Praktikan sesuai desain Figma "BERANDA PRAKTIKAN" (4 skenario):
@@ -293,7 +294,7 @@ export default function PraktikanHome({
           {sessions.length === 0 && emptyState ? (
             emptyState
           ) : visible.length === 0 ? (
-            <View style={[styles.sessionCard, styles.emptyCard]}>
+            <View style={styles.emptyCard}>
               <Text style={styles.emptyText}>Belum ada sesi untuk jadwal ini</Text>
             </View>
           ) : (
@@ -961,14 +962,11 @@ const styles = StyleSheet.create({
     paddingTop: 15,
   },
   emptyCard: {
-    alignItems: 'center',
-    justifyContent: 'center',
+    ...EMPTY_CARD,
     minHeight: 94,
   },
   emptyText: {
-    color: C.muted,
-    fontFamily: FONT.medium,
-    fontSize: 13.5,
+    ...EMPTY_TEXT,
   },
   cardHeader: {
     alignItems: 'flex-start',

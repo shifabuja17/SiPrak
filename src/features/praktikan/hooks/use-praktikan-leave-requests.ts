@@ -221,7 +221,8 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
         return buildRejectedOutcome();
       }
 
-      if (Object.prototype.hasOwnProperty.call(leaveBySessionId, trimmedSessionId)) {
+      const existingLeave = leaveBySessionId[trimmedSessionId];
+      if (existingLeave && existingLeave.status !== 'ditolak') {
         setSubmitError('Anda sudah pernah mengajukan izin untuk sesi ini.');
         return buildRejectedOutcome();
       }

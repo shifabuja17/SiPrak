@@ -20,6 +20,7 @@ import { MetaLine } from '@/features/praktikan/ui/praktikan-ui';
 import { formatMeetingTitle } from '@/features/praktikan/utils/format';
 import { formatClock, formatSessionDate } from '@/utils/session-time';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 const STATUS_LABEL: Record<AttendanceStatus, string> = {
   hadir: 'Hadir',
@@ -144,8 +145,8 @@ function AttendanceRecapList({ sessionId }: { sessionId: string }) {
 
             {/* DAFTAR PESERTA */}
             {rows.length === 0 ? (
-              <View style={styles.stateCard}>
-                <Text style={styles.stateText}>Belum ada peserta yang terdaftar di kelas ini.</Text>
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyText}>Belum ada peserta yang terdaftar di kelas ini.</Text>
               </View>
             ) : (
               <View style={styles.list}>
@@ -301,6 +302,12 @@ const styles = StyleSheet.create({
     color: '#5F5F66',
     fontSize: 13,
     textAlign: 'center',
+  },
+  emptyCard: {
+    ...EMPTY_CARD,
+  },
+  emptyText: {
+    ...EMPTY_TEXT,
   },
   dangerText: {
     color: '#E00000',

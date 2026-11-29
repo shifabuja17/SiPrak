@@ -35,6 +35,7 @@ import { withNotificationNote } from '@/features/notifications/utils/dispatch-me
 import PersonIcon from '@/components/common/person-icon';
 import { Chip } from '@/features/praktikan/ui/praktikan-ui';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 // ==========================================
 // TIPE AKSI
@@ -600,12 +601,12 @@ export default function LeaveRequestsScreen({ sessionId }: { sessionId?: string 
             </Text>
           </View>
         ) : requests.length === 0 ? (
-          <View style={styles.stateCard}>
-            <Text style={styles.emptyTitle}>
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyCardTitle}>
               Belum Ada Pengajuan
             </Text>
 
-            <Text style={styles.helperText}>
+            <Text style={styles.emptyText}>
               Pengajuan izin dari Praktikan akan muncul di sini.
             </Text>
           </View>
@@ -1032,6 +1033,18 @@ const styles = StyleSheet.create({
     color: '#111014',
     fontSize: 16,
     textAlign: 'center',
+  },
+
+  emptyCard: {
+    ...EMPTY_CARD,
+  },
+
+  emptyCardTitle: {
+    ...EMPTY_TITLE,
+  },
+
+  emptyText: {
+    ...EMPTY_TEXT,
   },
 
   helperText: {

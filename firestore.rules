@@ -305,6 +305,26 @@ service cloud.firestore {
         && request.resource.data.status in ['diterima', 'ditolak']
         && request.resource.data.reviewedBy == request.auth.uid;
 
+      // Ajukan ulang: Praktikan pemilik mengembalikan izin DITOLAK ke "menunggu" dengan
+      // alasan baru selama sesi belum ditutup. Keputusan Asprak sebelumnya wajib dihapus.
+      allow update: if isPraktikan()
+        && isRecordOwner(resource.data)
+        && resource.data.status == 'ditolak'
+        && sessionDoc(resource.data.sessionId).get('status', '') != 'ditutup'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['alasan', 'kategoriAI', 'status', 'createdAt', 'reviewedBy', 'reviewedAt', 'catatanAsisten'])
+        && !('reviewedBy' in request.resource.data)
+        && !('reviewedAt' in request.resource.data)
+        && !('catatanAsisten' in request.resource.data)
+        && request.resource.data.alasan is string
+        && request.resource.data.alasan.size() >= 5
+        && request.resource.data.alasan.size() <= 500
+        && (request.resource.data.kategoriAI == null
+            || (request.resource.data.kategoriAI is string
+                && request.resource.data.kategoriAI.size() <= 50))
+        && request.resource.data.status == 'menunggu'
+        && request.resource.data.createdAt == request.time;
+
       allow delete: if false;
     }
 

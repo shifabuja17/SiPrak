@@ -45,6 +45,7 @@ import {
 } from '../utils/laboratory-form';
 import LaboratoryFormModal from './laboratory-form-modal';
 import LatePolicyModal from './late-policy-modal';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 function canManageLaboratories(rawRole: unknown): boolean {
   if (typeof rawRole !== 'string') return false;
@@ -438,7 +439,7 @@ export default function LaboratoryManagementScreen() {
                 ? 'Laboratorium Tidak Ditemukan'
                 : 'Belum Ada Laboratorium'}
             </Text>
-            <Text style={styles.mutedText}>
+            <Text style={styles.emptyText}>
               {hasActiveFilter
                 ? 'Tidak ada laboratorium yang cocok dengan kata kunci atau filter mata kuliah.'
                 : 'Tekan "+ Tambah Laboratorium" untuk menambahkan data laboratorium baru.'}
@@ -808,15 +809,13 @@ const styles = StyleSheet.create({
     paddingVertical: 36,
   },
   emptyCard: {
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 24,
+    ...EMPTY_CARD,
   },
   emptyTitle: {
-    fontFamily: FONT.extrabold,
-    color: UI.ink,
-    fontSize: 16,
-    textAlign: 'center',
+    ...EMPTY_TITLE,
+  },
+  emptyText: {
+    ...EMPTY_TEXT,
   },
   mutedText: {
     fontFamily: FONT.regular,

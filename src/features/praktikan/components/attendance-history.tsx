@@ -15,6 +15,7 @@ import DatePickerSheet from './date-picker-sheet';
 import FilterDropdown, { FilterChip, type FilterOption } from './filter-dropdown';
 import HistoryHeader from './history-header';
 import { BookIcon, FunnelIcon } from './praktikan-home-icons';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 /**
  * Riwayat Kehadiran Praktikan sesuai desain Figma "RIWAYAT KEHADIRAN PRAKTIKAN":
@@ -75,7 +76,7 @@ const SKIPPED_WORDS = new Set(['dan', 'di', 'ke', 'untuk', '&', 'and', 'of']);
  * "Praktikum Sistem Operasi E2" -> "SO". Kata "Praktikum" di depan dan kode kelas di
  * belakang dibuang.
  */
-function classInitials(practicumName: string): string {
+export function classInitials(practicumName: string): string {
   let words = practicumName.split(/\s+/).filter(Boolean);
   if (words.length > 1 && words[0].toLowerCase() === 'praktikum') words = words.slice(1);
   const last = words[words.length - 1] ?? '';
@@ -92,7 +93,7 @@ function clock(date: Date): string {
 }
 
 /** "Selasa, 24 November · 13:00 - 15:00 WIB" */
-function sessionDateLine(session: PraktikanSession): string {
+export function sessionDateLine(session: PraktikanSession): string {
   if (!session.waktuMulai) return session.scheduleTime;
   const day = session.waktuMulai.toLocaleDateString('id-ID', {
     timeZone: TIME_ZONE,
@@ -107,7 +108,7 @@ function sessionDateLine(session: PraktikanSession): string {
 }
 
 /** "24 Nov 2026" untuk label tombol filter tanggal. */
-function dayLabel(dayKey: string): string {
+export function dayLabel(dayKey: string): string {
   const date = new Date(`${dayKey}T12:00:00+07:00`);
   return date.toLocaleDateString('id-ID', {
     timeZone: TIME_ZONE,
@@ -381,7 +382,7 @@ function MetaItem({
 // HALAMAN (sebelumnya / nomor / berikutnya)
 // ==========================================
 
-function Pager({
+export function Pager({
   page,
   pageCount,
   onChange,
@@ -536,22 +537,11 @@ const styles = StyleSheet.create({
 
   // Kosong: kartu putih bergaris putus-putus, radius 20
   emptyCard: {
-    alignItems: 'center',
-    backgroundColor: CARD_BG,
-    borderColor: C.grey,
-    borderRadius: 20,
-    borderStyle: 'dashed',
-    borderWidth: 1,
+    ...EMPTY_CARD,
     height: 96,
-    justifyContent: 'center',
-    paddingHorizontal: 20,
   },
   emptyText: {
-    color: C.muted,
-    fontFamily: FONT.medium,
-    fontSize: 13.5,
-    letterSpacing: -0.2,
-    textAlign: 'center',
+    ...EMPTY_TEXT,
   },
 
   // Halaman: kotak 39, radius 10, jarak 11

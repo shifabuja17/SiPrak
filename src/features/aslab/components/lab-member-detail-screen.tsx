@@ -33,6 +33,7 @@ import {
   type LabMemberRole,
 } from '@/services/lab-members-service';
 import type { Laboratory } from '@/types/laboratory';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 const ROLE_TABS: { key: LabMemberRole; label: string }[] = [
   { key: LAB_MEMBER_ROLES.PRAKTIKAN, label: 'Praktikan Aktif' },
@@ -324,7 +325,7 @@ export default function LabMemberDetailScreen() {
               {activeTab === LAB_MEMBER_ROLES.PRAKTIKAN ? 'Praktikan' : 'Asprak'}{' '}
               Aktif
             </Text>
-            <Text style={styles.mutedText}>
+            <Text style={styles.emptyText}>
               Gunakan tombol &quot;
               {activeTab === LAB_MEMBER_ROLES.PRAKTIKAN
                 ? 'Tambah Praktikan'
@@ -442,14 +443,13 @@ const styles = StyleSheet.create({
     paddingVertical: 24,
   },
   emptyCard: {
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 24,
+    ...EMPTY_CARD,
   },
   emptyTitle: {
-    color: UI.ink,
-    fontFamily: FONT.bold,
-    fontSize: 15,
+    ...EMPTY_TITLE,
+  },
+  emptyText: {
+    ...EMPTY_TEXT,
   },
   mutedText: {
     color: UI.muted,

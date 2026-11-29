@@ -17,6 +17,7 @@ import HeaderProfileBar from '@/components/common/HeaderProfileBar';
 import { useAuth } from '@/context/AuthContext';
 import { FONT } from '@/constants/fonts';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 export interface PraktikanLoadingStateProps {
   title?: string;
@@ -404,26 +405,13 @@ const styles = StyleSheet.create({
     lineHeight: 21,
   },
   emptyCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: BORDER_COLOR,
-    borderWidth: 1,
-    borderRadius: 26,
-    gap: 8,
-    padding: 24,
+    ...EMPTY_CARD,
   },
   emptyTitle: {
-    fontFamily: FONT.bold,
-    color: '#000000',
-    fontSize: 15,
-    textAlign: 'center',
+    ...EMPTY_TITLE,
   },
   emptyText: {
-    fontFamily: FONT.regular,
-    color: '#525252',
-    fontSize: 13,
-    lineHeight: 19,
-    textAlign: 'center',
+    ...EMPTY_TEXT,
   },
   primaryButton: {
     alignItems: 'center',

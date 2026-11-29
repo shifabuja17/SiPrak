@@ -17,7 +17,7 @@ import {
 } from '@/features/praktikan/services/firestore-helpers';
 import { formatMeetingTitle } from '@/features/praktikan/utils/format';
 import { db } from '@/lib/firebase';
-import { shortPracticumName } from '@/features/assistant/utils/class-label';
+import { shortPracticumName, withClassCode } from '@/features/assistant/utils/class-label';
 
 export type LabActivitySessionStatus = SessionStatus | 'jadwal_rutin';
 
@@ -395,7 +395,8 @@ function resolvePracticumAndClassInfo(
   }
 
   return {
-    practicumName,
+    // Nama tampilan ikut kode kelas singkat, mis. "Sistem Operasi" + "SO-E2" -> "Sistem Operasi E2".
+    practicumName: withClassCode(practicumName, classCode),
     className,
     classCode,
   };

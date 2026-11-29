@@ -28,6 +28,7 @@ import {
   type LaboratoryLocation,
 } from '@/features/assistant/services/laboratory-service';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 interface LaboratoryFormState {
   latitude: string;
@@ -370,7 +371,7 @@ function AssistantLaboratoriesContent() {
           ) : laboratories.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyTitle}>Data Lokasi Belum Tersedia</Text>
-              <Text style={styles.mutedText}>
+              <Text style={styles.emptyText}>
                 Tidak dapat memuat ke-4 titik lokasi laboratorium dari Firestore.
               </Text>
             </View>
@@ -728,18 +729,13 @@ const styles = StyleSheet.create({
 
 
   emptyCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    gap: 8,
-    padding: 20,
-    borderColor: BORDER_COLOR,
-    borderWidth: 1,
+    ...EMPTY_CARD,
   },
   emptyTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 16,
+    ...EMPTY_TITLE,
+  },
+  emptyText: {
+    ...EMPTY_TEXT,
   },
   mutedText: {
     fontFamily: FONT.regular,

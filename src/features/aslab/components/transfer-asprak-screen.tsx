@@ -38,6 +38,7 @@ import {
   type TransferMembersResult,
 } from '@/services/lab-members-service';
 import type { Laboratory } from '@/types/laboratory';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 const EMPTY_USERS_MAP: UsersLookupMap = buildUsersLookupMap([]);
 
@@ -615,7 +616,7 @@ export default function TransferAsprakScreen() {
                 <Text style={styles.emptyTargetTitle}>
                   Belum Ada Laboratorium Lain
                 </Text>
-                <Text style={styles.mutedLeft}>
+                <Text style={styles.emptyText}>
                   Minimal harus tersedia 2 laboratorium agar Asprak dapat
                   dipindahkan.
                 </Text>
@@ -714,7 +715,7 @@ export default function TransferAsprakScreen() {
                     ? 'Asprak Tidak Ditemukan'
                     : 'Belum Ada Asprak Aktif'}
                 </Text>
-                <Text style={styles.mutedText}>
+                <Text style={styles.emptyText}>
                   {searchQuery.trim()
                     ? 'Coba kata kunci nama atau email lain.'
                     : 'Tidak ada Asprak berstatus aktif di laboratorium asal ini.'}
@@ -830,12 +831,6 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     textAlign: 'center',
   },
-  mutedLeft: {
-    color: UI.muted,
-    fontFamily: FONT.regular,
-    fontSize: 13,
-    lineHeight: 19,
-  },
   mutedSmall: {
     color: UI.muted,
     fontFamily: FONT.regular,
@@ -947,15 +942,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   emptyTargetBox: {
-    backgroundColor: UI.soft,
-    borderRadius: 14,
-    gap: 4,
-    padding: 12,
+    ...EMPTY_CARD,
   },
   emptyTargetTitle: {
-    color: UI.ink,
-    fontFamily: FONT.bold,
-    fontSize: 14,
+    ...EMPTY_TITLE,
+  },
+  emptyText: {
+    ...EMPTY_TEXT,
   },
   listTopRow: {
     alignItems: 'center',
@@ -993,9 +986,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
   },
   emptyListBox: {
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 18,
+    ...EMPTY_CARD,
   },
   membersList: {
     gap: 8,

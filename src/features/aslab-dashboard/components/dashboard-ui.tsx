@@ -6,6 +6,7 @@ import { FigmaIcon, type FigmaIconName } from '@/components/common/FigmaIcon';
 import { BORDER_COLOR, CARD_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
 import { BookIcon } from '@/features/praktikan/components/praktikan-home-icons';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 /**
  * Komponen tampilan dashboard Aslab sesuai frame Figma "BERANDA ASLAB"
@@ -633,22 +634,11 @@ const styles = StyleSheet.create({
     marginLeft: 3,
   },
   emptyCard: {
-    alignItems: 'center',
-    backgroundColor: CARD_BG,
-    borderColor: C.grey,
-    borderRadius: 20,
-    borderStyle: 'dashed',
-    borderWidth: 1,
+    ...EMPTY_CARD,
     height: 94,
-    justifyContent: 'center',
-    paddingHorizontal: 20,
   },
   emptyText: {
-    color: C.muted,
-    fontFamily: FONT.medium,
-    fontSize: 13.5,
-    letterSpacing: -0.2,
-    textAlign: 'center',
+    ...EMPTY_TEXT,
   },
 
   // Denda: kartu total 350x120, kartu terbayar/belum 170x74, baris 350x54

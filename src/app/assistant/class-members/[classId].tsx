@@ -43,6 +43,7 @@ import {
 import { classLabel } from '@/features/assistant/utils/class-label';
 import { MetaLine } from '@/features/praktikan/ui/praktikan-ui';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 
 export default function ClassMembersScreen() {
@@ -526,7 +527,7 @@ export default function ClassMembersScreen() {
                 Belum Ada Peserta
               </Text>
 
-              <Text style={styles.mutedText}>
+              <Text style={styles.emptyText}>
                 Tambahkan praktikan agar terdaftar sebagai
                 anggota kelas ini.
               </Text>
@@ -678,7 +679,7 @@ export default function ClassMembersScreen() {
                       Praktikan Tidak Ditemukan
                     </Text>
 
-                    <Text style={styles.mutedText}>
+                    <Text style={styles.emptyText}>
                       Tidak ada praktikan yang tersedia
                       atau cocok dengan pencarian.
                     </Text>
@@ -821,7 +822,7 @@ export default function ClassMembersScreen() {
                     Belum Ada Kelas Tujuan
                   </Text>
 
-                  <Text style={styles.mutedText}>
+                  <Text style={styles.emptyText}>
                     Peserta hanya bisa dipindahkan ke kelas lain dari{' '}
                     {currentClass?.nama ?? 'praktikum yang sama'}.
                   </Text>
@@ -1215,18 +1216,12 @@ const styles = StyleSheet.create({
 
   // KONDISI KOSONG
   emptyCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 20,
-    gap: 9,
-    borderColor: BORDER_COLOR,
-    borderWidth: 1,
+    ...EMPTY_CARD,
   },
 
   emptyIcon: {
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F2F4F5',
     borderRadius: 25,
     height: 50,
     justifyContent: 'center',
@@ -1241,9 +1236,11 @@ const styles = StyleSheet.create({
   },
 
   emptyTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 16,
+    ...EMPTY_TITLE,
+  },
+
+  emptyText: {
+    ...EMPTY_TEXT,
   },
 
   mutedText: {
@@ -1385,13 +1382,7 @@ const styles = StyleSheet.create({
   },
 
   modalEmpty: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 20,
-    gap: 8,
-    borderColor: BORDER_COLOR,
-    borderWidth: 1,
+    ...EMPTY_CARD,
   },
 
   // PILIHAN PESERTA DAN KELAS

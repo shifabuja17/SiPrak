@@ -56,6 +56,22 @@ export function BookIcon({ size, color }: { size: number; color: string }) {
   );
 }
 
+/** Buku terbuka berisi penuh (ikon Pertemuan pada desain detail). */
+export function BookBoldIcon({ size, color }: { size: number; color: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path
+        d="M2 5.5C2 4.7 2.7 4 3.5 4H8.5C10 4 11.25 5.2 11.25 6.7V20C10.6 19.4 9.7 19 8.7 19H3.5C2.7 19 2 18.3 2 17.5Z"
+        fill={color}
+      />
+      <Path
+        d="M22 5.5C22 4.7 21.3 4 20.5 4H15.5C14 4 12.75 5.2 12.75 6.7V20C13.4 19.4 14.3 19 15.3 19H20.5C21.3 19 22 18.3 22 17.5Z"
+        fill={color}
+      />
+    </Svg>
+  );
+}
+
 /** Corong, urutan Terbaru/Terlama di Riwayat Kehadiran. */
 export function FunnelIcon({ size, color }: { size: number; color: string }) {
   return (

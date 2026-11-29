@@ -49,6 +49,7 @@ import Svg, { Path } from 'react-native-svg';
 import { IconButton, IconButtonRow } from '@/components/common/IconButton';
 import { withNotificationNote } from '@/features/notifications/utils/dispatch-message';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 // Form kosong untuk tambah kelas.
 const EMPTY_FORM: ClassInput = {
@@ -479,7 +480,7 @@ export default function AssistantClassesScreen() {
                 Belum Ada Kelas
               </Text>
 
-              <Text style={styles.mutedText}>
+              <Text style={styles.emptyText}>
                 Tambahkan kelas praktikum pertama untuk mulai
                 mengelola peserta dan jadwal.
               </Text>
@@ -1014,19 +1015,15 @@ const styles = StyleSheet.create({
 
   // KELAS KOSONG
   emptyCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 20,
-    gap: 8,
-    borderColor: BORDER_COLOR,
-    borderWidth: 1,
+    ...EMPTY_CARD,
   },
 
   emptyTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 16,
+    ...EMPTY_TITLE,
+  },
+
+  emptyText: {
+    ...EMPTY_TEXT,
   },
 
   mutedText: {

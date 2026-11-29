@@ -3,6 +3,7 @@ import type { AttendanceRecord } from '../types';
 import { FONT } from '@/constants/fonts';
 import PersonIcon from '@/components/common/person-icon';
 import { BORDER_COLOR } from '@/constants/colors';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 interface AttendanceSummaryProps {
   records: AttendanceRecord[];
@@ -73,25 +74,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   empty: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    gap: 5,
-    padding: 24,
-    borderColor: BORDER_COLOR,
-    borderWidth: 1,
+    ...EMPTY_CARD,
   },
   emptyTitle: {
-    fontFamily: FONT.bold,
-    color: '#111014',
-    fontSize: 15,
+    ...EMPTY_TITLE,
   },
   emptyText: {
-    fontFamily: FONT.regular,
-    color: '#5F5F66',
-    fontSize: 13,
-    lineHeight: 19,
-    textAlign: 'center',
+    ...EMPTY_TEXT,
   },
   record: {
     alignItems: 'center',

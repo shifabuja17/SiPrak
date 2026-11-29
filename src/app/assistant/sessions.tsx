@@ -63,6 +63,7 @@ import { IconButton, IconButtonRow } from '@/components/common/IconButton';
 import { withNotificationNote } from '@/features/notifications/utils/dispatch-message';
 import FramedTextInput from '@/components/common/FramedTextInput';
 import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 
 // ==========================================
@@ -1466,19 +1467,13 @@ const styles = StyleSheet.create({
 
   // KONDISI KOSONG
   emptyCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
+    ...EMPTY_CARD,
     marginHorizontal: 20,
-    padding: 20,
-    gap: 9,
-    borderColor: BORDER_COLOR,
-    borderWidth: 1,
   },
 
   emptyIcon: {
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F2F4F5',
     borderRadius: 25,
     height: 50,
     justifyContent: 'center',
@@ -1487,18 +1482,11 @@ const styles = StyleSheet.create({
   },
 
   emptyTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 16,
+    ...EMPTY_TITLE,
   },
 
   emptyText: {
-    fontFamily: FONT.regular,
-    color: '#5F5F66',
-    fontSize: 13,
-    lineHeight: 20,
-    marginTop: 4,
-    textAlign: 'center',
+    ...EMPTY_TEXT,
   },
 
   // ==========================================

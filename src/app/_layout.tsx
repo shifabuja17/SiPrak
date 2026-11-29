@@ -89,6 +89,7 @@ function RootNavigator() {
       <Stack.Protected guard={isPraktikan} redirectTo={roleHomeRoute}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="attendance/[sessionId]" />
+        <Stack.Screen name="leave/[id]" />
         {/* Tagihan denda & riwayat pembayaran (juga tujuan deep link siprak://payments) */}
         <Stack.Screen name="payments" />
       </Stack.Protected>

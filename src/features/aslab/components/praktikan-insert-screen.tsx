@@ -60,6 +60,7 @@ import {
   type LabMember,
 } from '@/services/lab-members-service';
 import type { Laboratory } from '@/types/laboratory';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 type PraktikanInsertMode = 'single' | 'bulk';
 
@@ -710,7 +711,7 @@ export default function PraktikanInsertScreen() {
                       ? 'Praktikan Tidak Ditemukan'
                       : 'Belum Ada Akun Praktikan'}
                   </Text>
-                  <Text style={styles.mutedText}>
+                  <Text style={styles.emptyText}>
                     {searchQuery.trim()
                       ? 'Coba kata kunci nama, NIM, atau email lain.'
                       : 'Belum ada pengguna terdaftar dengan role PRAKTIKAN di Firestore.'}
@@ -803,7 +804,7 @@ export default function PraktikanInsertScreen() {
               <Text style={styles.emptyTitle}>
                 Menunggu File Unggahan Praktikan
               </Text>
-              <Text style={styles.mutedText}>
+              <Text style={styles.emptyText}>
                 Unduh template Praktikan di atas, isi daftar NIM/email/nama,
                 lalu unggah file `.csv` atau `.xlsx` untuk direview sebelum
                 disimpan.
@@ -1077,14 +1078,13 @@ const styles = StyleSheet.create({
     minHeight: 42,
   },
   emptyCard: {
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 24,
+    ...EMPTY_CARD,
   },
   emptyTitle: {
-    color: UI.ink,
-    fontFamily: FONT.bold,
-    fontSize: 15,
+    ...EMPTY_TITLE,
+  },
+  emptyText: {
+    ...EMPTY_TEXT,
   },
   successBanner: {
     backgroundColor: '#FFF7ED',

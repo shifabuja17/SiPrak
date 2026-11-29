@@ -1,6 +1,7 @@
 import { FirebaseError } from 'firebase/app';
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -9,6 +10,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 
@@ -247,6 +249,7 @@ export function subscribeMyLeaveRequests(
 
 /**
  * Mengirim pengajuan izin baru milik Praktikan ke `leaveRequests/{sessionId}_{uid}`.
+ * Bila pengajuan sebelumnya DITOLAK, dokumen yang sama diajukan ulang (status kembali "menunggu").
  * Melakukan pra-cek duplikasi via query `where(uid) + where(sessionId)` dan pra-cek
  * kehadiran di `sessions/{sessionId}/attendance/{uid}` sebelum menulis tepat 7 field.
  */
@@ -275,7 +278,10 @@ export async function submitPraktikanLeaveRequest(
     throw mapPraktikanFirestoreError(error);
   }
 
-  if (!duplicateSnap.empty) {
+  // Pengajuan yang DITOLAK boleh diajukan ulang: dokumen yang sama dikembalikan ke
+  // "menunggu" dengan alasan baru, dan keputusan Asprak sebelumnya dihapus.
+  const existingStatus = duplicateSnap.empty ? null : duplicateSnap.docs[0].data().status;
+  if (existingStatus !== null && existingStatus !== 'ditolak') {
     throw new Error('Anda sudah pernah mengajukan izin untuk sesi ini.');
   }
 
@@ -286,6 +292,28 @@ export async function submitPraktikanLeaveRequest(
   }
 
   const leaveDocRef = doc(db, 'leaveRequests', `${sessionId}_${uid}`);
+
+  if (existingStatus === 'ditolak') {
+    try {
+      await updateDoc(leaveDocRef, {
+        alasan,
+        kategoriAI,
+        status: 'menunggu',
+        createdAt: serverTimestamp(),
+        reviewedBy: deleteField(),
+        reviewedAt: deleteField(),
+        catatanAsisten: deleteField(),
+      });
+    } catch (error) {
+      if (error instanceof FirebaseError && error.code === 'permission-denied') {
+        throw new Error(
+          'Pengajuan ulang ditolak oleh aturan akses Firestore. Pastikan sesi masih berlangsung dan aturan pengajuan ulang sudah dipasang.',
+        );
+      }
+      throw mapPraktikanFirestoreError(error);
+    }
+    return;
+  }
 
   try {
     await setDoc(leaveDocRef, {

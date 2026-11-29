@@ -13,6 +13,7 @@ import {
 import { BackLink, Screen, ScreenTitle } from '@/features/praktikan/ui/praktikan-ui';
 
 import { isFinePayable, type Fine, type FineStatus, type Payment, type PaymentStatus } from '../types';
+import { EMPTY_CARD, EMPTY_TEXT } from '@/components/common/empty-card';
 
 /**
  * Halaman Tagihan Praktikan: tab "Tagihan" (FR-31, FR-35, FR-39) dan
@@ -491,21 +492,10 @@ const styles = StyleSheet.create({
   },
 
   emptyCard: {
-    alignItems: 'center',
-    backgroundColor: CARD_BG,
-    borderColor: C.grey,
-    borderRadius: 20,
-    borderStyle: 'dashed',
-    borderWidth: 1,
+    ...EMPTY_CARD,
     height: 96,
-    justifyContent: 'center',
-    paddingHorizontal: 20,
   },
   emptyText: {
-    color: C.muted,
-    fontFamily: FONT.medium,
-    fontSize: 13.5,
-    letterSpacing: -0.2,
-    textAlign: 'center',
+    ...EMPTY_TEXT,
   },
 });
