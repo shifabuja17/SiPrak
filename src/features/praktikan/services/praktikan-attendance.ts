@@ -40,7 +40,6 @@ export interface SubmitPraktikanAttendanceInput {
   sessionId: string;
   uid: string;
   nama: string;
-  /** Koordinat perangkat saat presensi (FR-03). */
   location: DeviceCoordinates;
 }
 
@@ -704,6 +703,15 @@ export async function submitPraktikanAttendance({
         isLate: candidateIsLate,
         gracePeriodMenit,
       });
+
+      // Penanda ini ditulis dalam transaksi yang sama dengan presensi.
+      // Firestore Rules hanya mengizinkan false -> true jika dokumen
+      // presensi milik Praktikan ikut dibuat pada transaksi tersebut.
+      if (latestSessionData.hasAttendance !== true) {
+        transaction.update(sessionRef, {
+          hasAttendance: true,
+        });
+      }
 
       // ------------------------------------
       // MEMBUAT DENDA JIKA TERLAMBAT

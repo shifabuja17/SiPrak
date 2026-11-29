@@ -103,6 +103,23 @@ service cloud.firestore {
       ];
     }
 
+    // Status sesi hanya boleh bergerak maju. Sesi tidak boleh dibuka
+    // kembali setelah ditutup atau dikembalikan ke status dijadwalkan.
+    function validSessionStatusTransition() {
+      let previousStatus = resource.data.get('status', '');
+      let nextStatus = request.resource.data.get('status', '');
+
+      return nextStatus == previousStatus
+        || (
+          previousStatus == 'dijadwalkan'
+          && nextStatus == 'dibuka'
+        )
+        || (
+          previousStatus == 'dibuka'
+          && nextStatus == 'ditutup'
+        );
+    }
+
     function sessionPath(sessionId) {
       return /databases/$(database)/documents/sessions/$(sessionId);
     }
@@ -113,6 +130,52 @@ service cloud.firestore {
 
     function attendanceDocPath(sessionId, uid) {
       return /databases/$(database)/documents/sessions/$(sessionId)/attendance/$(uid);
+    }
+
+    // Praktikan hanya boleh menandai sesi memiliki presensi ketika
+    // dokumen presensinya sendiri dibuat pada transaksi yang sama.
+    function validAttendanceFlagUpdate(sessionId) {
+      let path = attendanceDocPath(sessionId, request.auth.uid);
+
+      return isPraktikanOfLab(resource.data.get('labId', ''))
+        && resource.data.status == 'dibuka'
+        && resource.data.get('hasAttendance', false) == false
+        && request.resource.data.get('hasAttendance', false) == true
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['hasAttendance'])
+        && !exists(path)
+        && existsAfter(path)
+        && getAfter(path).data.uid == request.auth.uid
+        && getAfter(path).data.labId == resource.data.get('labId', '')
+        && getAfter(path).data.waktu == request.time;
+    }
+
+    // Referensi audit log untuk koreksi presensi.
+    function attendanceAuditDocPath(sessionId, uid, auditId) {
+      return /databases/$(database)/documents/sessions/$(sessionId)/attendance/$(uid)/auditLogs/$(auditId);
+    }
+
+    // Koreksi presensi hanya sah jika audit log yang cocok ikut dibuat
+    // dalam transaksi/batch yang sama.
+    function validAttendanceAuditAfter(
+      sessionId,
+      uid,
+      auditId,
+      previousStatus,
+      newStatus,
+      reason
+    ) {
+      let path = attendanceAuditDocPath(sessionId, uid, auditId);
+
+      return auditId is string
+        && auditId.size() > 0
+        && !exists(path)
+        && existsAfter(path)
+        && getAfter(path).data.previousStatus == previousStatus
+        && getAfter(path).data.newStatus == newStatus
+        && getAfter(path).data.reason == reason
+        && getAfter(path).data.changedBy == request.auth.uid
+        && getAfter(path).data.changedAt == request.time;
     }
 
     function leaveRequestDocPath(sessionId, uid) {
@@ -388,11 +451,9 @@ service cloud.firestore {
       allow create, update, delete: if isAslab();
 
       match /members/{uid} {
-        allow read: if signedIn()
-          && (
-            !isAsprak()
-            || canManageClass(classId)
-          );
+        // Hanya Aslab atau Asprak dengan membership aktif pada lab kelas
+        // yang dapat membaca daftar anggota kelas.
+        allow read: if canManageClass(classId);
 
         // Distribusi anggota kelas hanya boleh dikelola Aslab.
         allow create, update, delete: if isAslab();
@@ -448,20 +509,41 @@ service cloud.firestore {
       allow create: if canManageLab(
           request.resource.data.get('labId', '')
         )
-        && validStatusSesi();
+        && validStatusSesi()
+        && request.resource.data.hasAttendance == false;
 
-      // Update sesi harus berdasarkan lab asal.
-      // labId tidak boleh diganti melalui update sesi.
-      allow update: if canManageLab(
+      // Pengelola boleh mengubah detail sesi dan memajukan status,
+      // tetapi tidak boleh menghapus/menurunkan penanda presensi.
+      // Perubahan hasAttendance false -> true hanya boleh terjadi
+      // bersamaan dengan pembuatan dokumen presensi Praktikan.
+      allow update: if (
+          canManageLab(resource.data.get('labId', ''))
+          && request.resource.data.get('labId', '')
+            == resource.data.get('labId', '')
+          && validStatusSesi()
+          && validSessionStatusTransition()
+          && (
+            (
+              resource.data.keys().hasAny(['hasAttendance'])
+              && request.resource.data.keys().hasAny(['hasAttendance'])
+              && request.resource.data.hasAttendance
+                == resource.data.hasAttendance
+            )
+            || (
+              !resource.data.keys().hasAny(['hasAttendance'])
+              && !request.resource.data.keys().hasAny(['hasAttendance'])
+            )
+          )
+        ) || validAttendanceFlagUpdate(sessionId);
+
+      // Sesi hanya dapat dihapus sebelum dibuka dan jika penanda
+      // presensi secara eksplisit false. Dokumen lama tanpa penanda
+      // ditolak sampai status datanya dimigrasikan/diverifikasi.
+      allow delete: if canManageLab(
           resource.data.get('labId', '')
         )
-        && request.resource.data.get('labId', '')
-          == resource.data.get('labId', '')
-        && validStatusSesi();
-
-      allow delete: if canManageLab(
-        resource.data.get('labId', '')
-      );
+        && resource.data.get('status', '') == 'dijadwalkan'
+        && resource.data.get('hasAttendance', true) == false;
 
       // ========================================
       // PRESENSI PRAKTIKAN
@@ -480,7 +562,11 @@ service cloud.firestore {
 
           // Presensi normal oleh Praktikan.
           isOwner(uid)
+          && isPraktikanOfLab(
+            sessionDoc(sessionId).get('labId', '')
+          )
           && sessionDoc(sessionId).status == 'dibuka'
+          && getAfter(sessionPath(sessionId)).data.hasAttendance == true
           && !hasApprovedLeave(sessionId, uid)
 
           && request.resource.data.keys().hasOnly([
@@ -567,6 +653,7 @@ service cloud.firestore {
           canManageLab(
             sessionDoc(sessionId).get('labId', '')
           )
+          && sessionDoc(sessionId).status in ['dibuka', 'ditutup']
           && !hasApprovedLeave(sessionId, uid)
 
           && request.resource.data.keys().hasOnly([
@@ -575,7 +662,8 @@ service cloud.firestore {
             'status',
             'correctedAt',
             'correctedBy',
-            'correctionReason'
+            'correctionReason',
+            'lastAuditId'
           ])
 
           && request.resource.data.keys().hasAll([
@@ -584,7 +672,8 @@ service cloud.firestore {
             'status',
             'correctedAt',
             'correctedBy',
-            'correctionReason'
+            'correctionReason',
+            'lastAuditId'
           ])
 
           && request.resource.data.uid == uid
@@ -595,6 +684,14 @@ service cloud.firestore {
           && request.resource.data.correctionReason is string
           && request.resource.data.correctionReason.size() >= 5
           && request.resource.data.correctionReason.size() <= 300
+          && validAttendanceAuditAfter(
+            sessionId,
+            uid,
+            request.resource.data.lastAuditId,
+            'tidak_hadir',
+            'hadir',
+            request.resource.data.correctionReason
+          )
         );
 
         // --------------------------------------
@@ -604,6 +701,7 @@ service cloud.firestore {
         allow update: if canManageLab(
           sessionDoc(sessionId).get('labId', '')
         )
+          && sessionDoc(sessionId).status in ['dibuka', 'ditutup']
           && !hasApprovedLeave(sessionId, uid)
 
           && request.resource.data.diff(resource.data)
@@ -612,17 +710,28 @@ service cloud.firestore {
               'status',
               'correctedAt',
               'correctedBy',
-              'correctionReason'
+              'correctionReason',
+              'lastAuditId'
             ])
 
           && request.resource.data.status
             in ['hadir', 'tidak_hadir']
+          && request.resource.data.status
+            != resource.data.get('status', 'hadir')
 
           && request.resource.data.correctedAt == request.time
           && request.resource.data.correctedBy == request.auth.uid
           && request.resource.data.correctionReason is string
           && request.resource.data.correctionReason.size() >= 5
           && request.resource.data.correctionReason.size() <= 300
+          && validAttendanceAuditAfter(
+            sessionId,
+            uid,
+            request.resource.data.lastAuditId,
+            resource.data.get('status', 'hadir'),
+            request.resource.data.status,
+            request.resource.data.correctionReason
+          )
 
           && (
             request.resource.data.status != 'tidak_hadir'
@@ -703,14 +812,25 @@ service cloud.firestore {
 
             && getAfter(
               attendanceDocPath(sessionId, uid)
-            ).data.correctedBy == request.auth.uid;
+            ).data.correctedBy == request.auth.uid
+
+            && getAfter(
+              attendanceDocPath(sessionId, uid)
+            ).data.lastAuditId == auditId
+
+            && getAfter(
+              attendanceDocPath(sessionId, uid)
+            ).data.correctedAt == request.time
+
+            && getAfter(
+              attendanceDocPath(sessionId, uid)
+            ).data.correctionReason == request.resource.data.reason;
 
           allow update, delete: if false;
         }
 
-        allow delete: if canManageLab(
-          sessionDoc(sessionId).get('labId', '')
-        );
+        // Dokumen presensi tidak boleh dihapus melalui client.
+        allow delete: if false;
       }
     }
 

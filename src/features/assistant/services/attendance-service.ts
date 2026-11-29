@@ -288,6 +288,7 @@ export async function correctSessionAttendance({
         correctedAt: serverTimestamp(),
         correctedBy: normalizedCorrectedBy,
         correctionReason: normalizedReason,
+        lastAuditId: auditRef.id,
       });
     } else {
       // Dokumen belum ada berarti sebelumnya Tidak Hadir.
@@ -307,6 +308,7 @@ export async function correctSessionAttendance({
         correctedAt: serverTimestamp(),
         correctedBy: normalizedCorrectedBy,
         correctionReason: normalizedReason,
+        lastAuditId: auditRef.id,
       });
     }
 

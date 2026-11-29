@@ -314,6 +314,7 @@ export async function createSession(
   await addDoc(collection(db, 'sessions'), {
     ...validInput,
     status: 'dijadwalkan',
+    hasAttendance: false,
     createdBy,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -449,9 +450,19 @@ export async function deleteSession(
     throw new Error('Sesi tidak ditemukan.');
   }
 
-  if (sessionSnapshot.data().status !== 'dijadwalkan') {
+  const sessionData = sessionSnapshot.data();
+
+  if (sessionData.status !== 'dijadwalkan') {
     throw new Error(
       'Sesi yang sudah dibuka atau ditutup tidak dapat dihapus.',
+    );
+  }
+
+  // Rules memerlukan penanda false yang eksplisit. Sesi lama tanpa
+  // field ini harus diverifikasi/migrasi dahulu sebelum dapat dihapus.
+  if (sessionData.hasAttendance !== false) {
+    throw new Error(
+      'Sesi belum memiliki penanda presensi yang valid. Verifikasi data presensi sesi ini terlebih dahulu.',
     );
   }
 
