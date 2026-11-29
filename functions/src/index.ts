@@ -784,3 +784,212 @@ export const waiveFineForApprovedLeave = onDocumentUpdated(
     }
   },
 );
+
+
+// ==========================================
+// PEMBEBASAN DENDA SETELAH PEMBAYARAN GAGAL
+// ==========================================
+
+/**
+ * Menangani denda yang sebelumnya belum dapat dibebaskan
+ * karena transaksi pembayaran masih aktif.
+ *
+ * Trigger berjalan ketika status denda berubah menjadi
+ * failed atau expired.
+ *
+ * Sebelum membebaskan, fungsi memeriksa ulang:
+ * 1. Status denda masih failed atau expired.
+ * 2. Pengajuan izin sudah diterima, atau
+ * 3. Presensi sudah dikoreksi menjadi tidak hadir.
+ */
+export const waiveFineAfterPaymentTermination = onDocumentUpdated(
+  {
+    document: "fines/{fineId}",
+    retry: true,
+  },
+  async (event) => {
+    if (!event.data) return;
+
+    const beforeData = event.data.before.data();
+    const afterData = event.data.after.data();
+
+    const beforeStatus =
+      typeof beforeData.status === "string"
+        ? beforeData.status.trim().toLowerCase()
+        : "";
+
+    const afterStatus =
+      typeof afterData.status === "string"
+        ? afterData.status.trim().toLowerCase()
+        : "";
+
+    const terminalStatuses = [
+      "failed",
+      "gagal",
+      "expired",
+      "kedaluwarsa",
+    ];
+
+    // Hanya proses perubahan status menjadi gagal/kedaluwarsa.
+    if (
+      !terminalStatuses.includes(afterStatus) ||
+      beforeStatus === afterStatus
+    ) {
+      return;
+    }
+
+    const fineRef = event.data.after.ref;
+    const fineId = event.params.fineId;
+
+    const result = await db.runTransaction(async (transaction) => {
+      const fineSnapshot = await transaction.get(fineRef);
+
+      if (!fineSnapshot.exists) {
+        return {status: "fine-not-found"};
+      }
+
+      const fine = fineSnapshot.data()!;
+
+      // Periksa ulang status terbaru untuk menghindari race condition.
+      const currentStatus =
+        typeof fine.status === "string"
+          ? fine.status.trim().toLowerCase()
+          : "";
+
+      if (
+        currentStatus === "dibebaskan" ||
+        currentStatus === "waived"
+      ) {
+        return {status: "already-waived"};
+      }
+
+      if (
+        ["success", "paid", "lunas"].includes(currentStatus)
+      ) {
+        return {status: "already-paid"};
+      }
+
+      if (!terminalStatuses.includes(currentStatus)) {
+        return {
+          status: "fine-status-changed",
+          currentStatus,
+        };
+      }
+
+      const sessionId =
+        typeof fine.sessionId === "string"
+          ? fine.sessionId.trim()
+          : "";
+
+      const uid =
+        typeof fine.userId === "string"
+          ? fine.userId.trim()
+          : "";
+
+      const attendanceId =
+        typeof fine.attendanceId === "string"
+          ? fine.attendanceId.trim()
+          : "";
+
+      if (
+        !sessionId ||
+        !uid ||
+        !attendanceId ||
+        attendanceId !== uid ||
+        fineId !== `${sessionId}_${uid}`
+      ) {
+        return {status: "invalid-fine-data"};
+      }
+
+      const leaveRequestRef = db
+        .collection("leaveRequests")
+        .doc(`${sessionId}_${uid}`);
+
+      const attendanceRef = db.doc(
+        `sessions/${sessionId}/attendance/${uid}`,
+      );
+
+      // Baca kedua dokumen sebelum melakukan write.
+      const [leaveSnapshot, attendanceSnapshot] = await Promise.all([
+        transaction.get(leaveRequestRef),
+        transaction.get(attendanceRef),
+      ]);
+
+      const leaveRequest = leaveSnapshot.exists
+        ? leaveSnapshot.data()!
+        : null;
+
+      const attendance = attendanceSnapshot.exists
+        ? attendanceSnapshot.data()!
+        : null;
+
+      const hasApprovedLeave =
+        leaveRequest !== null &&
+        leaveRequest.status === "diterima" &&
+        leaveRequest.uid === uid &&
+        leaveRequest.sessionId === sessionId;
+
+      const hasAttendanceCorrection =
+        attendance !== null &&
+        attendance.status === "tidak_hadir" &&
+        typeof attendance.correctedBy === "string" &&
+        attendance.correctedBy.trim().length > 0;
+
+      // Tidak ada alasan pembebasan yang valid.
+      if (!hasApprovedLeave && !hasAttendanceCorrection) {
+        return {status: "no-waiver-condition"};
+      }
+
+      // Jika keduanya tersedia, gunakan alasan izin diterima.
+      const waiverReason = hasApprovedLeave
+        ? "izin_diterima"
+        : "presensi_dikoreksi_tidak_hadir";
+
+      const waivedBy = hasApprovedLeave
+        ? (
+            typeof leaveRequest.reviewedBy === "string"
+              ? leaveRequest.reviewedBy
+              : null
+          )
+        : attendance!.correctedBy.trim();
+
+      const waiverData: DocumentData = {
+        status: "dibebaskan",
+        waiverReason,
+        waivedBy,
+        waivedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+
+      if (hasApprovedLeave) {
+        waiverData.leaveRequestId = leaveRequestRef.id;
+      }
+
+      transaction.update(fineRef, waiverData);
+
+      return {
+        status: "waived",
+        fineId,
+        sessionId,
+        uid,
+        previousStatus: currentStatus,
+        waiverReason,
+      };
+    });
+
+    if (result.status === "waived") {
+      logger.info(
+        "Denda berhasil dibebaskan setelah pembayaran berakhir.",
+        result,
+      );
+    } else {
+      logger.info(
+        "Pembebasan denda setelah pembayaran berakhir tidak dilakukan.",
+        {
+          ...result,
+          fineId,
+        },
+      );
+    }
+  },
+);

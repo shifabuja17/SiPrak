@@ -480,3 +480,63 @@ export async function submitPraktikanLeaveRequest(
     throw mapPraktikanFirestoreError(error);
   }
 }
+
+/**
+ * Subscribe real-time ke pengajuan izin Praktikan untuk satu sesi.
+ * Query dibatasi berdasarkan UID dan sessionId agar sesuai Firestore Rules.
+ */
+export function subscribeMyLeaveRequestForSession(
+  uid: string,
+  sessionId: string,
+  onData: (request: LeaveRequestDoc | null) => void,
+  onError: (error: Error) => void,
+): () => void {
+  const trimmedUid = typeof uid === 'string' ? uid.trim() : '';
+  const trimmedSessionId =
+    typeof sessionId === 'string' ? sessionId.trim() : '';
+
+  if (!trimmedUid || !trimmedSessionId) {
+    onError(new Error('UID atau ID sesi tidak valid.'));
+    return () => {};
+  }
+
+  const leaveRequestQuery = query(
+    collection(db, 'leaveRequests'),
+    where('uid', '==', trimmedUid),
+    where('sessionId', '==', trimmedSessionId),
+    limit(1),
+  );
+
+  let active = true;
+
+  const unsubscribe = onSnapshot(
+    leaveRequestQuery,
+    (snapshot) => {
+      if (!active) return;
+
+      try {
+        const document = snapshot.docs[0];
+
+        onData(
+          document
+            ? mapLeaveRequestDoc(
+                document.id,
+                document.data() as Record<string, unknown>,
+              )
+            : null,
+        );
+      } catch (error) {
+        onError(mapPraktikanFirestoreError(error));
+      }
+    },
+    (error) => {
+      if (!active) return;
+      onError(mapPraktikanFirestoreError(error));
+    },
+  );
+
+  return () => {
+    active = false;
+    unsubscribe();
+  };
+}

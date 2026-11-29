@@ -225,7 +225,11 @@ function PraktikanSessionDetail({
 
         <SessionHero session={session} />
 
-        <PraktikanAttendanceSection session={session} />
+        <PraktikanAttendanceSection
+          session={session}
+          leaveStatus={sessionLeave?.status ?? null}
+          leaveStatusLoading={leaveLoading}
+        />
 
         {sessionLeave ? (
           <View style={styles.leaveSectionStack}>
