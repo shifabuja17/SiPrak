@@ -135,11 +135,11 @@ function PraktikanHistory() {
 
   const sessionsById = useMemo(() => Object.fromEntries(sessions.map((item) => [item.id, item])), [sessions]);
 
-  const handlePay = async (fine: Fine) => {
+  const handlePay = async (fine: Fine, renew = false) => {
     setPayError(null);
     setPayingFineId(fine.id);
     try {
-      await payFine(fine.id);
+      await payFine(fine.id, renew);
     } catch (reason) {
       setPayError(reason instanceof PaymentError ? reason.message : 'Pembayaran belum bisa dimulai. Coba lagi.');
     } finally {
@@ -190,7 +190,7 @@ function PraktikanHistory() {
           banners={billsBanners}
           placeholder={billsPlaceholder}
           payingFineId={payingFineId}
-          onPay={(fine) => void handlePay(fine)}
+          onPay={(fine, renew) => void handlePay(fine, renew)}
         />
       ) : undefined}
     </AttendanceHistory>

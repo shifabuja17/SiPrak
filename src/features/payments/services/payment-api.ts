@@ -25,7 +25,7 @@ interface CheckoutSession {
 }
 
 /** Meminta backend membuat (atau memakai ulang) transaksi Snap untuk satu tagihan. */
-export async function createCheckout(fineId: string): Promise<CheckoutSession> {
+export async function createCheckout(fineId: string, renew = false): Promise<CheckoutSession> {
   const user = auth.currentUser;
   if (!user) throw new PaymentError('Sesi login berakhir. Silakan masuk lagi.');
   const token = await user.getIdToken();
@@ -41,7 +41,7 @@ export async function createCheckout(fineId: string): Promise<CheckoutSession> {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ fineId }),
+      body: JSON.stringify(renew ? { fineId, renew: true } : { fineId }),
       signal: controller.signal,
     });
   } catch {
@@ -64,7 +64,7 @@ export async function createCheckout(fineId: string): Promise<CheckoutSession> {
  * Hasil di browser tidak dipakai untuk status: status dibaca dari Firestore setelah
  * backend memverifikasi notifikasi Midtrans (FR-35).
  */
-export async function payFine(fineId: string): Promise<void> {
-  const checkout = await createCheckout(fineId);
+export async function payFine(fineId: string, renew = false): Promise<void> {
+  const checkout = await createCheckout(fineId, renew);
   await WebBrowser.openAuthSessionAsync(checkout.redirectUrl, PAYMENT_RETURN_URL);
 }

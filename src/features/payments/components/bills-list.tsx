@@ -113,7 +113,8 @@ export default function BillsList({
   placeholder?: ReactNode;
   banners?: ReactNode;
   payingFineId: string | null;
-  onPay: (fine: Fine) => void;
+  /** renew = Bayar Ulang (order baru, transaksi lama ditinggalkan). */
+  onPay: (fine: Fine, renew: boolean) => void;
 }) {
   const tabBarOverlap = useTabBarOverlap();
   const [classFilter, setClassFilter] = useState(ALL);
@@ -122,6 +123,7 @@ export default function BillsList({
   const [page, setPage] = useState(0);
   const [datePickerVisible, setDatePickerVisible] = useState(false);
   const [confirmFine, setConfirmFine] = useState<Fine | null>(null);
+  const [confirmRenew, setConfirmRenew] = useState(false);
 
   const entries = useMemo<BillEntry[]>(
     () =>
@@ -249,7 +251,22 @@ export default function BillsList({
                   entry={entry}
                   paying={payingFineId === entry.fine.id}
                   onLayout={itemLayout(entry.fine.id)}
-                  onPress={isFinePayable(entry.fine.status) ? () => setConfirmFine(entry.fine) : undefined}
+                  onPress={
+                    isFinePayable(entry.fine.status)
+                      ? () => {
+                          setConfirmRenew(false);
+                          setConfirmFine(entry.fine);
+                        }
+                      : undefined
+                  }
+                  onRenew={
+                    entry.fine.status === 'pending'
+                      ? () => {
+                          setConfirmRenew(true);
+                          setConfirmFine(entry.fine);
+                        }
+                      : undefined
+                  }
                 />
               ))}
             </View>
@@ -277,7 +294,7 @@ export default function BillsList({
 
       <ConfirmModal
         visible={confirmFine !== null}
-        title={confirmFine ? PAY_TITLE[confirmFine.status] ?? 'Bayar Tagihan?' : ''}
+        title={confirmFine ? (confirmRenew ? 'Bayar Ulang Tagihan?' : PAY_TITLE[confirmFine.status] ?? 'Bayar Tagihan?') : ''}
         message={
           confirmFine
             ? `${rupiah(confirmFine.amount)} untuk ${billLine(confirmEntry)}.`
@@ -288,7 +305,7 @@ export default function BillsList({
         onConfirm={() => {
           const fine = confirmFine;
           setConfirmFine(null);
-          if (fine) onPay(fine);
+          if (fine) onPay(fine, confirmRenew);
         }}
         onCancel={() => setConfirmFine(null)}
       />
@@ -308,12 +325,15 @@ function BillCard({
   paying,
   onLayout,
   onPress,
+  onRenew,
 }: {
   entry: BillEntry;
   paying: boolean;
   onLayout?: (event: LayoutChangeEvent) => void;
   /** Ada bila tagihan masih bisa dibayar. */
   onPress?: () => void;
+  /** Ada bila tagihan masih menunggu: buat transaksi baru. */
+  onRenew?: () => void;
 }) {
   const { fine, session } = entry;
   const chip = CHIP[fine.status];
@@ -329,7 +349,7 @@ function BillCard({
       <Text style={styles.amount} numberOfLines={1}>
         {rupiah(fine.amount)}
       </Text>
-      <View style={styles.cardInfo}>
+      <View style={[styles.cardInfo, onRenew && styles.cardInfoRenew]}>
         <View style={styles.metaItem}>
           <BookIcon size={13} color={C.accent} />
           <Text style={styles.metaText} numberOfLines={1}>
@@ -352,6 +372,19 @@ function BillCard({
       >
         <Text style={[styles.chipText, { color: chip.fg }]}>{paying ? 'MEMPROSES' : chip.label}</Text>
       </View>
+      {onRenew ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Bayar ulang tagihan"
+          disabled={paying}
+          hitSlop={6}
+          onPress={onRenew}
+          style={({ pressed }) => [styles.renew, (pressed || paying) && styles.pressed]}
+        >
+          <FigmaIcon name="retry" size={12} color={C.white} />
+          <Text style={styles.renewText}>Bayar Ulang</Text>
+        </Pressable>
+      ) : null}
     </Pressable>
   );
 }
@@ -434,6 +467,9 @@ const styles = StyleSheet.create({
   cardInfo: {
     gap: 4,
   },
+  cardInfoRenew: {
+    paddingRight: 104,
+  },
   metaItem: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -456,6 +492,24 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 12,
     top: 10,
+  },
+  renew: {
+    alignItems: 'center',
+    backgroundColor: C.accent,
+    borderRadius: 13,
+    bottom: 12,
+    flexDirection: 'row',
+    gap: 4,
+    height: 26,
+    paddingHorizontal: 10,
+    position: 'absolute',
+    right: 12,
+  },
+  renewText: {
+    color: C.white,
+    fontFamily: FONT.semibold,
+    fontSize: 11,
+    letterSpacing: -0.2,
   },
   chipOutline: {
     borderColor: C.grey,
