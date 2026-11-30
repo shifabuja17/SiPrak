@@ -23,12 +23,8 @@ import {
   type LeaveRequestStatus,
 } from '@/features/assistant/services/leave-service';
 
-import {
-  subscribeSessionsByLabIds,
-  type SessionRecord,
-} from '@/features/assistant/services/session-service';
 import { useAuth } from '@/context/AuthContext';
-import { subscribeAsprakLabIds } from '@/features/assistant/services/lab-access-service';
+import { useAssistantSessions } from '@/features/assistant/state/assistant-sessions-context';
 import { FONT } from '@/constants/fonts';
 import { useTabBottomSpace } from '@/components/common/tab-screen';
 import { withNotificationNote } from '@/features/notifications/utils/dispatch-message';
@@ -216,7 +212,9 @@ export default function LeaveRequestsScreen({ sessionId }: { sessionId?: string 
   // ========================================
 
   const [requests, setRequests] = useState<LeaveRequestRecord[]>([]);
-  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const { sessions: allSessions, loading: sessionsLoading, error: sessionsError } = useAssistantSessions();
+  const sessions = sessionId ? allSessions.filter((item) => item.id === sessionId) : allSessions;
+  const sessionIdsKey = sessions.map((item) => item.id).sort().join('|');
 
   // ========================================
   // STATE LOADING DAN ERROR
@@ -239,159 +237,39 @@ export default function LeaveRequestsScreen({ sessionId }: { sessionId?: string 
   // ========================================
 
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || sessionsLoading) return;
 
     if (!profile || !isAsprakRole(profile.role)) {
       setRequests([]);
-      setSessions([]);
       setLoading(false);
       setError('Halaman ini hanya dapat diakses oleh Asprak.');
       return;
     }
 
-    let active = true;
-
-    let unsubscribeSessions: (() => void) | undefined;
-    let unsubscribeRequests: (() => void) | undefined;
-
-    let previousSessionIdsKey: string | null = null;
+    const ids = sessionIdsKey ? sessionIdsKey.split('|') : [];
+    setRequests([]);
+    setError(sessionsError ? 'Gagal mengambil data sesi praktikum.' : '');
+    if (ids.length === 0) {
+      setLoading(false);
+      return;
+    }
 
     setLoading(true);
-    setError('');
-    setRequests([]);
-    setSessions([]);
-
-    const unsubscribeMemberships = subscribeAsprakLabIds(
-      profile.uid,
-      (labIds) => {
-        if (!active) return;
-
-        const allowedLabIds = Array.from(
-          new Set(
-            labIds
-              .filter((id) => typeof id === 'string')
-              .map((id) => id.trim())
-              .filter((id) => id.length > 0),
-          ),
-        );
-
-        unsubscribeSessions?.();
-        unsubscribeSessions = undefined;
-
-        unsubscribeRequests?.();
-        unsubscribeRequests = undefined;
-
-        previousSessionIdsKey = null;
-
-        setSessions([]);
-        setRequests([]);
-        setLoading(true);
+    // Pengajuan izin hanya diambil dari sesi kelas yang diampu.
+    return subscribeLeaveRequestsBySessionIds(
+      ids,
+      (requestData) => {
+        setRequests(requestData);
+        setLoading(false);
         setError('');
-
-        if (allowedLabIds.length === 0) {
-          setLoading(false);
-          setError(
-            'Akun Asprak belum memiliki keanggotaan laboratorium yang aktif.',
-          );
-          return;
-        }
-
-        // Sesi hanya diambil dari laboratorium membership aktif.
-        unsubscribeSessions = subscribeSessionsByLabIds(
-          allowedLabIds,
-          (sessionData) => {
-            if (!active) return;
-
-            const allowedSessions = sessionId
-              ? sessionData.filter((item) => item.id === sessionId)
-              : sessionData;
-
-            setSessions(allowedSessions);
-
-            const allowedSessionIds = allowedSessions.map(
-              (item) => item.id,
-            );
-
-            const sessionIdsKey = [...allowedSessionIds].sort().join('|');
-
-            // Tidak perlu memasang ulang listener jika sesi tidak berubah.
-            if (sessionIdsKey === previousSessionIdsKey) return;
-
-            previousSessionIdsKey = sessionIdsKey;
-
-            unsubscribeRequests?.();
-            unsubscribeRequests = undefined;
-
-            setRequests([]);
-
-            if (allowedSessionIds.length === 0) {
-              setLoading(false);
-              return;
-            }
-
-            setLoading(true);
-
-            // Pengajuan izin hanya diambil dari sesi yang diizinkan.
-            unsubscribeRequests = subscribeLeaveRequestsBySessionIds(
-              allowedSessionIds,
-              (requestData) => {
-                if (!active) return;
-
-                setRequests(requestData);
-                setLoading(false);
-                setError('');
-              },
-              (firebaseError) => {
-                if (!active) return;
-
-                console.error(
-                  'Gagal mengambil pengajuan izin:',
-                  firebaseError,
-                );
-
-                setError('Gagal mengambil data pengajuan izin.');
-                setLoading(false);
-              },
-            );
-          },
-          (firebaseError) => {
-            if (!active) return;
-
-            console.error(
-              'Gagal mengambil data sesi:',
-              firebaseError,
-            );
-
-            setSessions([]);
-            setRequests([]);
-            setError('Gagal mengambil data sesi praktikum.');
-            setLoading(false);
-          },
-        );
       },
       (firebaseError) => {
-        if (!active) return;
-
-        console.error(
-          'Gagal mengambil membership Asprak:',
-          firebaseError,
-        );
-
-        setSessions([]);
-        setRequests([]);
-        setError('Gagal memeriksa keanggotaan laboratorium.');
+        console.error('Gagal mengambil pengajuan izin:', firebaseError);
+        setError('Gagal mengambil data pengajuan izin.');
         setLoading(false);
       },
     );
-
-    return () => {
-      active = false;
-
-      unsubscribeMemberships();
-      unsubscribeSessions?.();
-      unsubscribeRequests?.();
-    };
-  }, [profile, authLoading, sessionId]);
+  }, [profile, authLoading, sessionsLoading, sessionsError, sessionIdsKey]);
 
   // ========================================
   // MENDAPATKAN NAMA SESI

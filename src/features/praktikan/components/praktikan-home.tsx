@@ -29,6 +29,7 @@ import { formatClock } from '@/utils/session-time';
 import { CheckIcon, WalletIcon } from './praktikan-home-icons';
 import MonthPickerSheet from './month-picker-sheet';
 import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
+import { isAttendancePresent } from '@/features/praktikan/services/praktikan-attendance';
 
 /**
  * Beranda Praktikan sesuai desain Figma "BERANDA PRAKTIKAN" (4 skenario):
@@ -252,7 +253,7 @@ export default function PraktikanHome({
         {/* KARTU SOROTAN */}
         <FeaturedCard
           session={featured}
-          attended={featured ? Boolean(attendanceBySessionId[featured.id]) : false}
+          attended={featured ? isAttendancePresent(attendanceBySessionId[featured.id]) : false}
         />
 
         {/* PIL BULAN: ditekan untuk memilih bulan lain */}

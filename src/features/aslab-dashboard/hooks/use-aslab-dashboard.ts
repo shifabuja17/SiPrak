@@ -1,17 +1,16 @@
 import { collection, onSnapshot, type DocumentData } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
 
-import { useClassCodes } from '@/features/assistant/hooks/use-class-codes';
-import { withClassCode } from '@/features/assistant/utils/class-label';
+import { useAcademicCatalog } from '@/features/academic/hooks/use-academic-catalog';
+import { classDisplayName, mapSession, meetingTitle } from '@/features/academic/mappers';
+import { subscribeAllActiveClassMembers } from '@/features/academic/services/class-member-service';
+import { COLLECTIONS } from '@/features/academic/types';
 import { normalizeFineStatus, type FineStatus } from '@/features/payments/types';
-import { formatMeetingTitle } from '@/features/praktikan/utils/format';
 import { db } from '@/lib/firebase';
-import { subscribeAllActiveLabMembers, subscribeAllLaboratories } from '@/services/lab-members-service';
-import { LAB_MEMBER_ROLES } from '@/types/laboratory';
 
 /**
  * Data dashboard Aslab (FR-27–FR-30), real-time dari Firestore (NFR-06):
- * laboratorium & praktikan (koleksi P1), sesi (P2/Sprint 3) dan tagihan denda (P2).
+ * ruangan, praktikan (`classMembers`), sesi, dan tagihan denda.
  * Tiap sumber gagal sendiri-sendiri tanpa menghentikan sumber lain.
  */
 
@@ -52,11 +51,7 @@ function readString(data: DocumentData, ...keys: string[]): string | null {
   return null;
 }
 
-function sessionStatus(raw: unknown): DashSessionStatus {
-  if (raw === 'dibuka') return 'berlangsung';
-  if (raw === 'ditutup') return 'selesai';
-  return 'belum';
-}
+const STATUS: Record<string, DashSessionStatus> = { dibuka: 'berlangsung', ditutup: 'selesai', dijadwalkan: 'belum' };
 
 function permissionMessage(label: string, error: { code?: string; message?: string }): string {
   return error.code === 'permission-denied' || /izin|permission/i.test(error.message ?? '')
@@ -65,6 +60,7 @@ function permissionMessage(label: string, error: { code?: string; message?: stri
 }
 
 export interface AslabDashboardData {
+  /** Jumlah ruangan (laboratorium fisik). */
   labCount: number | null;
   praktikanCount: number | null;
   sessions: DashSession[];
@@ -74,8 +70,7 @@ export interface AslabDashboardData {
 }
 
 export function useAslabDashboard(): AslabDashboardData {
-  const classCodes = useClassCodes();
-  const [labCount, setLabCount] = useState<number | null>(null);
+  const catalog = useAcademicCatalog();
   const [praktikanCount, setPraktikanCount] = useState<number | null>(null);
   const [rawSessions, setRawSessions] = useState<{ id: string; data: DocumentData }[] | null>(null);
   const [fines, setFines] = useState<DashFine[]>([]);
@@ -94,25 +89,18 @@ export function useAslabDashboard(): AslabDashboardData {
 
   useEffect(() => {
     const unsubscribers = [
-      subscribeAllLaboratories(
-        (labs) => {
-          setLabCount(labs.length);
-          setError('labs', null);
-        },
-        (error) => setError('labs', permissionMessage('Laboratorium', error)),
-      ),
-      subscribeAllActiveLabMembers(
+      subscribeAllActiveClassMembers(
         (members) => {
           const praktikan = new Set(
-            members.filter((member) => member.peran === LAB_MEMBER_ROLES.PRAKTIKAN).map((member) => member.userId),
+            members.filter((member) => member.peran === 'praktikan').map((member) => member.userId),
           );
           setPraktikanCount(praktikan.size);
           setError('members', null);
         },
-        (error) => setError('members', permissionMessage('Anggota laboratorium', error)),
+        (error) => setError('members', permissionMessage('Anggota kelas', error)),
       ),
       onSnapshot(
-        collection(db, 'sessions'),
+        collection(db, COLLECTIONS.sessions),
         (snapshot) => {
           setRawSessions(snapshot.docs.map((doc) => ({ id: doc.id, data: doc.data() })));
           setError('sessions', null);
@@ -150,30 +138,28 @@ export function useAslabDashboard(): AslabDashboardData {
   const sessions = useMemo<DashSession[]>(
     () =>
       (rawSessions ?? []).map(({ id, data }) => {
-        const classId = readString(data, 'classId');
-        const moduleTitle = readString(data, 'moduleTitle', 'topic', 'title');
+        const session = mapSession(id, data);
+        const kelas = catalog.classById.get(session.classId);
         return {
           id,
-          classId,
-          name:
-            withClassCode(readString(data, 'practicumName', 'className') ?? 'Sesi praktikum', classId ? classCodes.get(classId) : null) ||
-            'Sesi praktikum',
-          module: moduleTitle ? formatMeetingTitle(moduleTitle) : null,
-          location: readString(data, 'classRoom', 'labName', 'room') ?? '-',
-          start: toDate(data.waktuMulai),
-          end: toDate(data.waktuSelesai),
-          status: sessionStatus(data.status),
+          classId: session.classId || null,
+          name: kelas ? classDisplayName(catalog.mataKuliahById.get(kelas.mataKuliahId), kelas) : 'Sesi praktikum',
+          module: meetingTitle(session),
+          location: catalog.roomById.get(session.labId)?.nama ?? '-',
+          start: session.waktuMulai,
+          end: session.waktuSelesai,
+          status: STATUS[session.status],
         };
       }),
-    [rawSessions, classCodes],
+    [rawSessions, catalog],
   );
 
   return {
-    labCount,
+    labCount: catalog.loading ? null : catalog.rooms.length,
     praktikanCount,
     sessions,
     fines,
     loading: rawSessions === null,
-    errors: Object.values(errors),
+    errors: [...Object.values(errors), ...(catalog.error ? [`Data kelas: ${catalog.error}`] : [])],
   };
 }

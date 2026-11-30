@@ -10,6 +10,7 @@ import { FONT } from '@/constants/fonts';
  * - `flowers`  : FLOWERS.png  (Riwayat Kehadiran)
  * - `hexagons` : HEXAGONS.png (Peta Laboratorium)
  * - `rectangles`: RECTANGLES.png (Pengajuan Izin)
+ * - `circles`   : CIRCLES.png (Sesi & Presensi)
  * Tinggi 140pt dengan sudut bawah membulat; status bar yang lebih tinggi dari desain
  * (62pt) mendorong isinya ke bawah.
  */
@@ -23,11 +24,12 @@ const DESIGN_STATUS_BAR = 62;
 const FLOWERS_IMAGE = require('../../../../assets/icons/figma/FLOWERS.png');
 const HEXAGONS_IMAGE = require('../../../../assets/icons/figma/HEXAGONS.png');
 const RECTANGLES_IMAGE = require('../../../../assets/icons/figma/RECTANGLES.png');
+const CIRCLES_IMAGE = require('../../../../assets/icons/figma/CIRCLES.png');
 
 /** Rasio HEXAGONS.png (2175 x 580). */
 const HEXAGONS_RATIO = 580 / 2175;
 
-export type HeaderArt = 'flowers' | 'hexagons' | 'rectangles';
+export type HeaderArt = 'flowers' | 'hexagons' | 'rectangles' | 'circles';
 
 /** Tinggi header sebenarnya di perangkat (desain + selisih status bar). */
 export function useArtHeaderHeight(): number {
@@ -36,6 +38,11 @@ export function useArtHeaderHeight(): number {
 }
 
 function artFrame(art: HeaderArt, width: number, shift: number) {
+  if (art === 'circles') {
+    // Lingkaran selebar layar, pusatnya 148pt dari atas (sedikit di bawah tepi header).
+    const size = width * 1.015;
+    return { image: CIRCLES_IMAGE, left: (width - size) / 2, top: 148 + shift - size / 2, width: size, height: size };
+  }
   if (art === 'rectangles') {
     // Tumpukan kotak selebar 300pt (dari 402) di tengah, sedikit terpotong di atas (diukur dari desain).
     const size = width * (300 / 402);

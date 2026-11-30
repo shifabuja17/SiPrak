@@ -28,28 +28,22 @@ import {
   UI,
 } from '@/features/praktikan/ui/praktikan-ui';
 import {
-  LAB_MEMBER_ROLES,
   MAX_ATOMIC_TRANSFER_USERS,
   loadUsersLookupMap,
-  subscribeActiveLabMembers,
-  subscribeAllLaboratories,
+  subscribeActiveClassMembers,
+  subscribeAllClassTargets,
   transferAsprak,
-  type LabMember,
+  type ClassTarget,
   type TransferMembersResult,
-} from '@/services/lab-members-service';
-import type { Laboratory } from '@/types/laboratory';
+} from '@/features/academic/services/class-member-service';
+import type { ClassMember } from '@/features/academic/types';
+import { isAslabRole } from '@/types/user';
 import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 const EMPTY_USERS_MAP: UsersLookupMap = buildUsersLookupMap([]);
 
-function isAslabRole(rawRole: unknown): boolean {
-  return typeof rawRole === 'string' && rawRole.trim().toUpperCase() === 'ASLAB';
-}
-
-function formatLabTitleWithCourse(lab: Laboratory): string {
-  return lab.mataKuliahId
-    ? `${lab.nama} (${lab.mataKuliahId})`
-    : `${lab.nama} (Umum)`;
+function formatLabTitleWithCourse(lab: ClassTarget): string {
+  return `${lab.nama} (${lab.periode})`;
 }
 
 function CheckboxIcon({
@@ -83,29 +77,29 @@ function CheckboxIcon({
 }
 
 /**
- * Layar khusus Pindah Asprak antar laboratorium (FR-10) untuk Aslab.
- * Hanya memindahkan keanggotaan di koleksi `labMembers` tanpa mengubah
- * jadwal (`schedules`) maupun `asprakId`/`createdBy` sesi lama (`sessions`).
+ * Layar khusus Pindah Asprak antar kelas (FR-10) untuk Aslab.
+ * Hanya memindahkan keanggotaan di koleksi `classMembers` tanpa mengubah
+ * jadwal kelas maupun `createdBy`/`openedBy` sesi lama (`sessions`).
  */
 export default function TransferAsprakScreen() {
-  const { labId: routeLabId } = useLocalSearchParams<{ labId?: string }>();
+  const { classId: routeLabId } = useLocalSearchParams<{ classId?: string }>();
   const initialSourceLabId =
     (Array.isArray(routeLabId) ? routeLabId[0] : routeLabId)?.trim() ?? '';
 
   const { profile, loading: authLoading } = useAuth();
   const isAuthorized = isAslabRole(profile?.role);
 
-  const [laboratories, setLaboratories] = useState<Laboratory[]>([]);
+  const [laboratories, setLaboratories] = useState<ClassTarget[]>([]);
   const [labsLoading, setLabsLoading] = useState(true);
   const [usersMap, setUsersMap] = useState<UsersLookupMap>(EMPTY_USERS_MAP);
 
   const [sourceLabId, setSourceLabId] = useState<string>(initialSourceLabId);
   const [targetLabId, setTargetLabId] = useState<string>('');
 
-  // Asprak aktif real-time di lab asal & lab tujuan
-  const [sourceMembers, setSourceMembers] = useState<LabMember[]>([]);
+  // Asprak aktif real-time di kelas asal & kelas tujuan
+  const [sourceMembers, setSourceMembers] = useState<ClassMember[]>([]);
   const [sourceMembersLoading, setSourceMembersLoading] = useState(false);
-  const [targetMembers, setTargetMembers] = useState<LabMember[]>([]);
+  const [targetMembers, setTargetMembers] = useState<ClassMember[]>([]);
   const [targetMembersLoading, setTargetMembersLoading] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -126,7 +120,7 @@ export default function TransferAsprakScreen() {
     setRetryNonce((prev) => prev + 1);
   }, []);
 
-  // 1. Subscribe seluruh laboratorium + muat lookup users
+  // 1. Subscribe seluruh kelas + muat lookup users
   useEffect(() => {
     if (authLoading || !isAuthorized) return;
 
@@ -134,7 +128,7 @@ export default function TransferAsprakScreen() {
     setLabsLoading(true);
     setPageError(null);
 
-    const unsubLabs = subscribeAllLaboratories(
+    const unsubLabs = subscribeAllClassTargets(
       (labs) => {
         if (!active) return;
         setLaboratories(labs);
@@ -203,7 +197,7 @@ export default function TransferAsprakScreen() {
     [availableTargetLabs, targetLabId],
   );
 
-  // 2. Subscribe real-time Asprak aktif di lab asal
+  // 2. Subscribe real-time Asprak aktif di kelas asal
   useEffect(() => {
     if (authLoading || !isAuthorized || !sourceLabId) {
       setSourceMembers([]);
@@ -216,7 +210,7 @@ export default function TransferAsprakScreen() {
     setSourceMembersLoading(true);
     setSelectedUserIds([]);
 
-    const unsubSourceMembers = subscribeActiveLabMembers(
+    const unsubSourceMembers = subscribeActiveClassMembers(
       sourceLabId,
       (members) => {
         if (!active) return;
@@ -230,7 +224,7 @@ export default function TransferAsprakScreen() {
         setPageError(err.message);
         setSourceMembersLoading(false);
       },
-      LAB_MEMBER_ROLES.ASPRAK,
+      'asprak',
     );
 
     return () => {
@@ -239,7 +233,7 @@ export default function TransferAsprakScreen() {
     };
   }, [authLoading, isAuthorized, sourceLabId, retryNonce]);
 
-  // 3. Subscribe real-time Asprak aktif di lab tujuan
+  // 3. Subscribe real-time Asprak aktif di kelas tujuan
   useEffect(() => {
     if (authLoading || !isAuthorized || !targetLabId) {
       setTargetMembers([]);
@@ -250,7 +244,7 @@ export default function TransferAsprakScreen() {
     let active = true;
     setTargetMembersLoading(true);
 
-    const unsubTargetMembers = subscribeActiveLabMembers(
+    const unsubTargetMembers = subscribeActiveClassMembers(
       targetLabId,
       (members) => {
         if (!active) return;
@@ -266,7 +260,7 @@ export default function TransferAsprakScreen() {
         setPageError(err.message);
         setTargetMembersLoading(false);
       },
-      LAB_MEMBER_ROLES.ASPRAK,
+      'asprak',
     );
 
     return () => {
@@ -304,10 +298,10 @@ export default function TransferAsprakScreen() {
   }, [targetMembers]);
 
   const enrichMembers = useCallback(
-    (list: LabMember[]) => {
+    (list: ClassMember[]) => {
       return list
         .filter(
-          (member) => member.aktif && member.peran === LAB_MEMBER_ROLES.ASPRAK,
+          (member) => member.aktif && member.peran === 'asprak',
         )
         .map((member) => {
           const user = usersMap.byUid.get(member.userId);
@@ -453,7 +447,7 @@ export default function TransferAsprakScreen() {
       setSelectedUserIds([]);
       setTransferFeedback({
         ok: true,
-        message: `${result.transferredCount} Asprak berhasil dipindahkan dari "${result.sourceLabName}" ke "${result.targetLabName}". Daftar Asprak asal dan tujuan langsung diperbarui.`,
+        message: `${result.transferredCount} Asprak berhasil dipindahkan dari "${result.sourceClassName}" ke "${result.targetClassName}". Daftar Asprak asal dan tujuan langsung diperbarui.`,
         result,
       });
     } catch (error) {
@@ -506,7 +500,7 @@ export default function TransferAsprakScreen() {
 
           <ScreenTitle
             title="Pindah Asprak"
-            subtitle="Pindahkan penugasan Asprak antar laboratorium secara real-time dan atomik."
+            subtitle="Pindahkan penugasan Asprak antar kelas secara real-time dan atomik."
           />
 
           {/* CATATAN JADWAL & RIWAYAT SESI LAMA */}
@@ -514,8 +508,8 @@ export default function TransferAsprakScreen() {
             <Text style={styles.infoNoticeTitle}>Catatan Penting</Text>
             <Text style={styles.infoNoticeText}>
               Jadwal praktikum tidak berpindah dan riwayat sesi sebelumnya tetap
-              tercatat atas Asprak yang lama. Hak kelola laboratorium berpindah
-              langsung melalui koleksi labMembers.
+              tercatat atas Asprak yang lama. Hak kelola kelas berpindah
+              langsung melalui koleksi classMembers.
             </Text>
           </View>
 
@@ -554,14 +548,14 @@ export default function TransferAsprakScreen() {
           <SoftCard style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
               <Chip label="LAB ASAL" tone="dark" />
-              <Text style={styles.sectionTitle}>Laboratorium Asal</Text>
+              <Text style={styles.sectionTitle}>Kelas Asal</Text>
             </View>
 
             {labsLoading ? (
               <View style={styles.inlineLoading}>
                 <ActivityIndicator size="small" color={UI.ink} />
                 <Text style={styles.mutedSmall}>
-                  Memuat daftar laboratorium...
+                  Memuat daftar kelas...
                 </Text>
               </View>
             ) : (
@@ -573,8 +567,8 @@ export default function TransferAsprakScreen() {
                   setTransferFeedback(null);
                   setPageError(null);
                 }}
-                placeholder="Pilih laboratorium asal"
-                accessibilityLabel="Pilih laboratorium asal"
+                placeholder="Pilih kelas asal"
+                accessibilityLabel="Pilih kelas asal"
               />
             )}
 
@@ -608,16 +602,16 @@ export default function TransferAsprakScreen() {
           <SoftCard style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
               <Chip label="LAB TUJUAN" tone="accent" />
-              <Text style={styles.sectionTitle}>Laboratorium Tujuan</Text>
+              <Text style={styles.sectionTitle}>Kelas Tujuan</Text>
             </View>
 
             {availableTargetLabs.length === 0 ? (
               <View style={styles.emptyTargetBox}>
                 <Text style={styles.emptyTargetTitle}>
-                  Belum Ada Laboratorium Lain
+                  Belum Ada Kelas Lain
                 </Text>
                 <Text style={styles.emptyText}>
-                  Minimal harus tersedia 2 laboratorium agar Asprak dapat
+                  Minimal harus tersedia 2 kelas agar Asprak dapat
                   dipindahkan.
                 </Text>
               </View>
@@ -630,8 +624,8 @@ export default function TransferAsprakScreen() {
                     setTargetLabId(nextId);
                     setTransferFeedback(null);
                   }}
-                  placeholder="Pilih laboratorium tujuan"
-                  accessibilityLabel="Pilih laboratorium tujuan"
+                  placeholder="Pilih kelas tujuan"
+                  accessibilityLabel="Pilih kelas tujuan"
                 />
 
                 {targetLab ? (
@@ -667,7 +661,7 @@ export default function TransferAsprakScreen() {
             <View style={styles.listTopRow}>
               <View style={styles.listTitleCol}>
                 <Text style={styles.sectionTitle}>
-                  Asprak Aktif di Lab Asal
+                  Asprak Aktif di Kelas Asal
                 </Text>
                 <Text style={styles.mutedSmall}>
                   {selectedUserIds.length} dipilih dari{' '}
@@ -718,7 +712,7 @@ export default function TransferAsprakScreen() {
                 <Text style={styles.emptyText}>
                   {searchQuery.trim()
                     ? 'Coba kata kunci nama atau email lain.'
-                    : 'Tidak ada Asprak berstatus aktif di laboratorium asal ini.'}
+                    : 'Tidak ada Asprak berstatus aktif di kelas asal ini.'}
                 </Text>
               </View>
             ) : (
@@ -759,7 +753,7 @@ export default function TransferAsprakScreen() {
                         </Text>
                         {isAlreadyAtTarget ? (
                           <Text style={styles.alreadyTargetText}>
-                            Sudah aktif di laboratorium tujuan
+                            Sudah aktif di kelas tujuan
                           </Text>
                         ) : null}
                       </View>

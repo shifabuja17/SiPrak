@@ -2,7 +2,7 @@ export const BULK_MAX_ROWS = 500;
 
 export type BulkFileFormat = 'csv' | 'xlsx';
 
-export type BulkTemplateKind = 'laboratories' | 'praktikan' | 'asprak';
+export type BulkTemplateKind = 'classes' | 'praktikan' | 'asprak';
 
 export type BulkRowStatus = 'accepted' | 'denied';
 

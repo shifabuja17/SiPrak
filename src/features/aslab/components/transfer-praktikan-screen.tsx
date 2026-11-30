@@ -28,23 +28,20 @@ import {
   UI,
 } from '@/features/praktikan/ui/praktikan-ui';
 import {
-  LAB_MEMBER_ROLES,
   MAX_ATOMIC_TRANSFER_USERS,
   loadUsersLookupMap,
-  subscribeActiveLabMembers,
-  subscribeAllLaboratories,
+  subscribeActiveClassMembers,
+  subscribeAllClassTargets,
   transferPraktikan,
-  type LabMember,
+  type ClassTarget,
   type TransferMembersResult,
-} from '@/services/lab-members-service';
-import type { Laboratory } from '@/types/laboratory';
+} from '@/features/academic/services/class-member-service';
+import type { ClassMember } from '@/features/academic/types';
+import { isAslabRole } from '@/types/user';
 import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 const EMPTY_USERS_MAP: UsersLookupMap = buildUsersLookupMap([]);
 
-function isAslabRole(rawRole: unknown): boolean {
-  return typeof rawRole === 'string' && rawRole.trim().toUpperCase() === 'ASLAB';
-}
 
 function CheckboxIcon({ checked }: { checked: boolean }) {
   return (
@@ -65,10 +62,10 @@ function CheckboxIcon({ checked }: { checked: boolean }) {
 }
 
 /**
- * Layar khusus Pindah Praktikan antar laboratorium dalam satu mata kuliah (FR-09) untuk Aslab.
+ * Layar khusus Pindah Praktikan antar kelas dalam satu mata kuliah (FR-09) untuk Aslab.
  */
 export default function TransferPraktikanScreen() {
-  const { labId: routeLabId } = useLocalSearchParams<{ labId?: string }>();
+  const { classId: routeLabId } = useLocalSearchParams<{ classId?: string }>();
   const initialSourceLabId =
     (Array.isArray(routeLabId) ? routeLabId[0] : routeLabId)?.trim() ?? '';
 
@@ -76,15 +73,15 @@ export default function TransferPraktikanScreen() {
   const isAuthorized = isAslabRole(profile?.role);
 
   // Daftar lab & konteks pengguna
-  const [laboratories, setLaboratories] = useState<Laboratory[]>([]);
+  const [laboratories, setLaboratories] = useState<ClassTarget[]>([]);
   const [labsLoading, setLabsLoading] = useState(true);
   const [usersMap, setUsersMap] = useState<UsersLookupMap>(EMPTY_USERS_MAP);
 
   const [sourceLabId, setSourceLabId] = useState<string>(initialSourceLabId);
   const [targetLabId, setTargetLabId] = useState<string>('');
 
-  // Daftar praktikan aktif real-time di lab asal
-  const [sourceMembers, setSourceMembers] = useState<LabMember[]>([]);
+  // Daftar praktikan aktif real-time di kelas asal
+  const [sourceMembers, setSourceMembers] = useState<ClassMember[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
@@ -105,7 +102,7 @@ export default function TransferPraktikanScreen() {
     setRetryNonce((prev) => prev + 1);
   }, []);
 
-  // 1. Subscribe seluruh laboratorium + muat lookup users
+  // 1. Subscribe seluruh kelas + muat lookup users
   useEffect(() => {
     if (authLoading || !isAuthorized) return;
 
@@ -113,7 +110,7 @@ export default function TransferPraktikanScreen() {
     setLabsLoading(true);
     setPageError(null);
 
-    const unsubLabs = subscribeAllLaboratories(
+    const unsubLabs = subscribeAllClassTargets(
       (labs) => {
         if (!active) return;
         setLaboratories(labs);
@@ -157,21 +154,21 @@ export default function TransferPraktikanScreen() {
     [laboratories, sourceLabId],
   );
 
-  // Filter ketat lab tujuan: wajib mataKuliahId SAMA persis dan bukan lab asal
+  // Filter ketat kelas tujuan: wajib mataKuliahId SAMA persis dan bukan kelas asal
   const eligibleTargetLabs = useMemo(() => {
     const sourceCourse = (sourceLab?.mataKuliahId ?? '').trim().toLowerCase();
     if (!sourceLab || !sourceCourse) {
-      return [] as Laboratory[];
+      return [] as ClassTarget[];
     }
 
     return laboratories.filter((lab) => {
-      if (lab.id === sourceLab.id) return false;
+      if (lab.id === sourceLab.id || lab.periode !== sourceLab.periode) return false;
       const candidateCourse = (lab.mataKuliahId ?? '').trim().toLowerCase();
       return candidateCourse.length > 0 && candidateCourse === sourceCourse;
     });
   }, [laboratories, sourceLab]);
 
-  // Sinkronkan targetLabId saat lab asal atau daftar lab tujuan berubah
+  // Sinkronkan targetLabId saat kelas asal atau daftar kelas tujuan berubah
   useEffect(() => {
     if (eligibleTargetLabs.length === 0) {
       setTargetLabId('');
@@ -191,7 +188,7 @@ export default function TransferPraktikanScreen() {
     [eligibleTargetLabs, targetLabId],
   );
 
-  // 2. Subscribe real-time praktikan aktif pada lab asal
+  // 2. Subscribe real-time praktikan aktif pada kelas asal
   useEffect(() => {
     if (authLoading || !isAuthorized || !sourceLabId) {
       setSourceMembers([]);
@@ -204,7 +201,7 @@ export default function TransferPraktikanScreen() {
     setMembersLoading(true);
     setSelectedUserIds([]);
 
-    const unsubMembers = subscribeActiveLabMembers(
+    const unsubMembers = subscribeActiveClassMembers(
       sourceLabId,
       (members) => {
         if (!active) return;
@@ -218,7 +215,7 @@ export default function TransferPraktikanScreen() {
         setPageError(err.message);
         setMembersLoading(false);
       },
-      LAB_MEMBER_ROLES.PRAKTIKAN,
+      'praktikan',
     );
 
     return () => {
@@ -234,7 +231,7 @@ export default function TransferPraktikanScreen() {
         label: lab.nama,
         detail: lab.mataKuliahId
           ? `Mata Kuliah: ${lab.mataKuliahId}`
-          : 'Belum punya mataKuliahId',
+          : 'Mata kuliah belum diatur',
       })),
     [laboratories],
   );
@@ -255,7 +252,7 @@ export default function TransferPraktikanScreen() {
     return sourceMembers
       .filter(
         (member) =>
-          member.aktif && member.peran === LAB_MEMBER_ROLES.PRAKTIKAN,
+          member.aktif && member.peran === 'praktikan',
       )
       .map((member) => {
         const user = usersMap.byUid.get(member.userId);
@@ -377,7 +374,7 @@ export default function TransferPraktikanScreen() {
       setSelectedUserIds([]);
       setTransferFeedback({
         ok: true,
-        message: `${result.transferredCount} praktikan berhasil dipindahkan dari "${result.sourceLabName}" ke "${result.targetLabName}".`,
+        message: `${result.transferredCount} praktikan berhasil dipindahkan dari "${result.sourceClassName}" ke "${result.targetClassName}".`,
         result,
       });
     } catch (error) {
@@ -432,7 +429,7 @@ export default function TransferPraktikanScreen() {
 
           <ScreenTitle
             title="Pindah Praktikan"
-            subtitle="Pindahkan 1 atau banyak praktikan ke laboratorium lain dalam mata kuliah yang sama."
+            subtitle="Pindahkan 1 atau banyak praktikan ke kelas lain dalam mata kuliah yang sama."
           />
 
           {/* CATATAN INFORMASI JADWAL */}
@@ -440,8 +437,8 @@ export default function TransferPraktikanScreen() {
             <Text style={styles.infoNoticeTitle}>Catatan Penting</Text>
             <Text style={styles.infoNoticeText}>
               Jadwal praktikum tidak ikut berpindah. Pemindahan ini hanya
-              memperbarui keanggotaan praktikan secara atomik pada lab asal dan
-              lab tujuan.
+              memperbarui keanggotaan praktikan secara atomik pada kelas asal dan
+              kelas tujuan.
             </Text>
           </View>
 
@@ -480,14 +477,14 @@ export default function TransferPraktikanScreen() {
           <SoftCard style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
               <Chip label="LAB ASAL" tone="dark" />
-              <Text style={styles.sectionTitle}>Laboratorium Asal</Text>
+              <Text style={styles.sectionTitle}>Kelas Asal</Text>
             </View>
 
             {labsLoading ? (
               <View style={styles.inlineLoading}>
                 <ActivityIndicator size="small" color={UI.ink} />
                 <Text style={styles.mutedSmall}>
-                  Memuat daftar laboratorium...
+                  Memuat daftar kelas...
                 </Text>
               </View>
             ) : (
@@ -499,8 +496,8 @@ export default function TransferPraktikanScreen() {
                   setTransferFeedback(null);
                   setPageError(null);
                 }}
-                placeholder="Pilih laboratorium asal"
-                accessibilityLabel="Pilih laboratorium asal"
+                placeholder="Pilih kelas asal"
+                accessibilityLabel="Pilih kelas asal"
               />
             )}
 
@@ -533,7 +530,7 @@ export default function TransferPraktikanScreen() {
 
                 {!hasSourceCourse ? (
                   <Text style={styles.warningText}>
-                    Laboratorium asal belum memiliki mataKuliahId, sehingga
+                    Kelas asal belum memiliki mata kuliah, sehingga
                     praktikan tidak dapat dipindahkan.
                   </Text>
                 ) : null}
@@ -546,31 +543,31 @@ export default function TransferPraktikanScreen() {
             <View style={styles.sectionHeader}>
               <Chip label="LAB TUJUAN" tone="accent" />
               <Text style={styles.sectionTitle}>
-                Laboratorium Tujuan (Mata Kuliah Sama)
+                Kelas Tujuan (Mata Kuliah Sama)
               </Text>
             </View>
 
             {!sourceLab ? (
               <Text style={styles.mutedLeft}>
-                Pilih laboratorium asal terlebih dahulu.
+                Pilih kelas asal terlebih dahulu.
               </Text>
             ) : !hasSourceCourse ? (
               <View style={styles.emptyTargetBox}>
                 <Text style={styles.emptyTargetTitle}>
-                  Mata Kuliah Lab Asal Kosong
+                  Mata Kuliah Kelas Asal Kosong
                 </Text>
                 <Text style={styles.emptyText}>
-                  Atur kode mata kuliah pada lab asal dan lab tujuan terlebih
+                  Atur kode mata kuliah pada kelas asal dan kelas tujuan terlebih
                   dahulu sebelum memindahkan praktikan.
                 </Text>
               </View>
             ) : eligibleTargetLabs.length === 0 ? (
               <View style={styles.emptyTargetBox}>
                 <Text style={styles.emptyTargetTitle}>
-                  Belum Ada Lab Tujuan di Mata Kuliah {sourceLab.mataKuliahId}
+                  Belum Ada Kelas Tujuan di Mata Kuliah {sourceLab.mataKuliahId}
                 </Text>
                 <Text style={styles.emptyText}>
-                  Tidak ditemukan laboratorium lain dengan mata kuliah yang sama
+                  Tidak ditemukan kelas lain dengan mata kuliah yang sama
                   ({sourceLab.mataKuliahId}). Pemindahan dinonaktifkan.
                 </Text>
               </View>
@@ -582,8 +579,8 @@ export default function TransferPraktikanScreen() {
                   setTargetLabId(nextId);
                   setTransferFeedback(null);
                 }}
-                placeholder="Pilih laboratorium tujuan"
-                accessibilityLabel="Pilih laboratorium tujuan"
+                placeholder="Pilih kelas tujuan"
+                accessibilityLabel="Pilih kelas tujuan"
               />
             )}
           </SoftCard>
@@ -593,7 +590,7 @@ export default function TransferPraktikanScreen() {
             <View style={styles.listTopRow}>
               <View style={styles.listTitleCol}>
                 <Text style={styles.sectionTitle}>
-                  Praktikan Aktif di Lab Asal
+                  Praktikan Aktif di Kelas Asal
                 </Text>
                 <Text style={styles.mutedSmall}>
                   {selectedUserIds.length} dipilih dari{' '}
@@ -644,7 +641,7 @@ export default function TransferPraktikanScreen() {
                 <Text style={styles.emptyText}>
                   {searchQuery.trim()
                     ? 'Coba kata kunci nama atau NIM lain.'
-                    : 'Tidak ada praktikan berstatus aktif di laboratorium asal ini.'}
+                    : 'Tidak ada praktikan berstatus aktif di kelas asal ini.'}
                 </Text>
               </View>
             ) : (

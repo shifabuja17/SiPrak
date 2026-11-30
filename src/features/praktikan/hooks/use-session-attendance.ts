@@ -20,6 +20,7 @@ export interface UseSessionAttendanceResult {
   /** Mengirim presensi dengan koordinat perangkat; null bila gagal (error di `error`). */
   submitAttendance: (
     location: DeviceCoordinates,
+    qrToken: string,
   ) => Promise<SubmitPraktikanAttendanceResult | null>;
   clearError: () => void;
   retry: () => void;
@@ -137,6 +138,7 @@ export function useSessionAttendance(
 
   const submitAttendance = useCallback(async (
     location: DeviceCoordinates,
+    qrToken: string,
   ): Promise<SubmitPraktikanAttendanceResult | null> => {
     if (submitting || submittingRef.current) return null;
 
@@ -170,6 +172,7 @@ export function useSessionAttendance(
         uid,
         nama,
         location,
+        qrToken,
       });
     } catch (err) {
       if (mountedRef.current) {

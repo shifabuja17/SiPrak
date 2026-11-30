@@ -50,8 +50,16 @@ export default function PraktikanAttendanceSection({
   const isCheckingStatus = loading || leaveStatusLoading;
 
   function getButtonState(): ButtonState {
+    if (attendance !== null && attendance.status === 'tidak_hadir') {
+      return {
+        label: 'Ditandai Tidak Hadir oleh Asisten',
+        variant: 'DISABLED',
+        disabled: true,
+      };
+    }
+
     if (attendance !== null) {
-      const formattedTime = formatAttendanceTimeWIB(attendance.waktu);
+      const formattedTime = formatAttendanceTimeWIB(attendance.waktu ?? attendance.correctedAt ?? null);
 
       return {
         label: formattedTime

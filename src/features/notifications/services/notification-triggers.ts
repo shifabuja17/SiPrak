@@ -6,15 +6,10 @@
  * - tidak pernah melempar error, sehingga gagal kirim tidak membatalkan aksi Asisten;
  * - mengembalikan `NotificationDispatchResult` agar UI bisa menampilkan status yang jujur.
  */
-import { doc, getDoc } from 'firebase/firestore';
-
-import { db } from '@/lib/firebase';
+import { describeSession } from '@/features/academic/services/session-service';
 
 import { sendExpoPush } from './expo-push-sender';
-import {
-  getMemberUidsOfClasses,
-  resolveClassIdOfSession,
-} from './notification-recipients';
+import { getMemberUidsOfClasses } from './notification-recipients';
 import { getTokensForUids, removeInvalidTokens } from './push-token-service';
 import type { NotificationDispatchResult, NotificationPayload } from '../types';
 
@@ -92,18 +87,14 @@ export async function notifySessionOpened(
   sessionId: string,
 ): Promise<NotificationDispatchResult> {
   try {
-    const snapshot = await getDoc(doc(db, 'sessions', sessionId));
-    if (!snapshot.exists()) {
+    const info = await describeSession(sessionId);
+    if (!info) {
       return failedResult('Data sesi tidak ditemukan untuk dikirimkan notifikasi.');
     }
-
-    const data = snapshot.data();
-    const classId = await resolveClassIdOfSession(data);
-    const memberUids = classId ? await getMemberUidsOfClasses([classId]) : [];
-
-    const practicumName = readText(data.practicumName, 'Praktikum');
-    const moduleTitle = readText(data.moduleTitle, '');
-    const place = readText(data.labName, readText(data.classRoom, 'laboratorium'));
+    const memberUids = info.session.classId ? await getMemberUidsOfClasses([info.session.classId]) : [];
+    const practicumName = info.practicumName;
+    const moduleTitle = info.meeting;
+    const place = info.roomName;
 
     return await dispatch(memberUids, {
       type: 'session_opened',
@@ -164,10 +155,8 @@ export async function notifyLeaveDecision(input: {
   try {
     let practicumName = 'praktikum';
     try {
-      const sessionSnapshot = await getDoc(doc(db, 'sessions', input.sessionId));
-      if (sessionSnapshot.exists()) {
-        practicumName = readText(sessionSnapshot.data().practicumName, practicumName);
-      }
+      const info = await describeSession(input.sessionId);
+      if (info) practicumName = `${info.practicumName} (${info.meeting})`;
     } catch {
       // Nama praktikum hanya pelengkap pesan; notifikasi tetap dikirim tanpanya.
     }

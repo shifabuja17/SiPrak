@@ -15,10 +15,7 @@ import {
   toDateOrNull,
 } from '@/features/praktikan/services/firestore-helpers';
 
-import {
-  getLaboratoryById,
-  type LaboratoryLocation,
-} from '@/features/assistant/services/laboratory-service';
+import { getRoomLocation, type RoomLocation } from '@/features/academic/services/catalog-service';
 
 import type { DeviceCoordinates } from '@/features/location/types';
 
@@ -41,10 +38,12 @@ export interface SubmitPraktikanAttendanceInput {
   uid: string;
   nama: string;
   location: DeviceCoordinates;
+  /** Token dari QR presensi yang ditampilkan Asprak. */
+  qrToken: string;
 }
 
 export interface SubmitPraktikanAttendanceResult {
-  lab: LaboratoryLocation;
+  lab: RoomLocation;
   check: RadiusCheckResult;
 }
 
@@ -93,7 +92,22 @@ function mapAttendanceDoc(
         : undefined,
 
     gracePeriodMenit: readNumber(data.gracePeriodMenit),
+
+    // Koreksi presensi oleh Asprak (FR-16).
+    status:
+      data.status === 'hadir' || data.status === 'tidak_hadir'
+        ? data.status
+        : undefined,
+    correctedAt: toDateOrNull(data.correctedAt),
+    correctedBy: readString(data.correctedBy) ?? null,
   };
+}
+
+/** Presensi dianggap hadir kecuali dikoreksi Asprak menjadi tidak hadir. */
+export function isAttendancePresent(
+  attendance: SessionAttendanceDoc | null | undefined,
+): attendance is SessionAttendanceDoc {
+  return !!attendance && attendance.status !== 'tidak_hadir';
 }
 
 // ==========================================
@@ -170,7 +184,7 @@ async function resolveAttendanceWriteError(
     }
 
     return new Error(
-      'Presensi ditolak oleh aturan keamanan. Pastikan kamu berada di dalam radius lokasi sesi, grace period dan nominal denda sudah dikonfigurasi, serta sesi masih dibuka.',
+      'Presensi ditolak oleh aturan keamanan. Pastikan QR yang dipindai masih berlaku (asisten bisa memperbarui QR), kamu berada di dalam radius lokasi sesi, dan sesi masih dibuka.',
     );
   } catch (checkError) {
     const checkCode = (checkError as { code?: string })?.code;
@@ -392,8 +406,14 @@ export async function submitPraktikanAttendance({
   uid,
   nama,
   location,
+  qrToken,
 }: SubmitPraktikanAttendanceInput): Promise<SubmitPraktikanAttendanceResult> {
   const trimmedSessionId = sessionId.trim();
+  const trimmedQrToken = qrToken.trim();
+
+  if (!trimmedQrToken) {
+    throw new Error('QR presensi tidak valid. Scan ulang QR dari asisten praktikum.');
+  }
   const trimmedUid = uid.trim();
   const trimmedNama = nama.trim();
 
@@ -509,10 +529,10 @@ export async function submitPraktikanAttendance({
     );
   }
 
-  let lab: LaboratoryLocation | null;
+  let lab: RoomLocation | null;
 
   try {
-    lab = await getLaboratoryById(labId);
+    lab = await getRoomLocation(labId);
   } catch (err) {
     throw err instanceof Error
       ? err
@@ -526,26 +546,15 @@ export async function submitPraktikanAttendance({
   }
 
   // ----------------------------------------
-  // MEMBACA GRACE PERIOD
+  // MEMBACA GRACE PERIOD (dibekukan di sesi saat dibuka)
   // ----------------------------------------
 
-  const gracePeriodMenit = lab.gracePeriodMenit;
+  const gracePeriodMenit = sessionData.gracePeriodMenit;
+  const classId = readString(sessionData.classId) ?? '';
 
-  if (
-    gracePeriodMenit === null ||
-    gracePeriodMenit === undefined
-  ) {
+  if (typeof gracePeriodMenit !== 'number' || !Number.isInteger(gracePeriodMenit) || gracePeriodMenit < 0) {
     throw new Error(
-      'Grace period laboratorium belum dikonfigurasi. Hubungi Aslab untuk mengatur toleransi keterlambatan.',
-    );
-  }
-
-  if (
-    !Number.isInteger(gracePeriodMenit) ||
-    gracePeriodMenit < 0
-  ) {
-    throw new Error(
-      'Konfigurasi grace period laboratorium tidak valid.',
+      'Toleransi keterlambatan sesi ini belum tercatat. Minta Asisten menutup lalu membuka ulang sesi setelah Aslab mengatur kebijakan mata kuliah.',
     );
   }
 
@@ -592,12 +601,6 @@ export async function submitPraktikanAttendance({
     fineId,
   );
 
-  const labRef = doc(
-    db,
-    'laboratories',
-    labId,
-  );
-
   // Digunakan untuk memberikan pesan error yang tepat jika
   // waktu server menetapkan terlambat tetapi nominal tidak valid.
   let missingFineConfiguration = false;
@@ -611,14 +614,9 @@ export async function submitPraktikanAttendance({
   ): Promise<void> => {
     await runTransaction(db, async (transaction) => {
       // Semua data harus dibaca sebelum transaksi mulai menulis.
-      const [
-        latestSession,
-        latestAttendance,
-        latestLab,
-      ] = await Promise.all([
+      const [latestSession, latestAttendance] = await Promise.all([
         transaction.get(sessionRef),
         transaction.get(attendanceRef),
-        transaction.get(labRef),
       ]);
 
       if (!latestSession.exists()) {
@@ -631,14 +629,7 @@ export async function submitPraktikanAttendance({
         );
       }
 
-      if (!latestLab.exists()) {
-        throw new Error(
-          'Data laboratorium tidak ditemukan.',
-        );
-      }
-
       const latestSessionData = latestSession.data();
-      const latestLabData = latestLab.data();
 
       validateSessionOpenForAttendance(
         latestSessionData.status,
@@ -652,7 +643,7 @@ export async function submitPraktikanAttendance({
 
       // Pastikan konfigurasi yang dipakai masih sesuai.
       const latestGracePeriod =
-        latestLabData.gracePeriodMenit;
+        latestSessionData.gracePeriodMenit;
 
       if (
         !Number.isInteger(latestGracePeriod) ||
@@ -669,7 +660,7 @@ export async function submitPraktikanAttendance({
       // ------------------------------------
 
       const latestNominalDenda =
-        latestLabData.nominalDenda;
+        latestSessionData.nominalDenda;
 
       const validNominalDenda =
         typeof latestNominalDenda === 'number' &&
@@ -702,6 +693,8 @@ export async function submitPraktikanAttendance({
         jarak: Math.round(check.distance * 10) / 10,
         isLate: candidateIsLate,
         gracePeriodMenit,
+        // QR presensi: dicocokkan rules dengan sessions/{id}/private/qr.
+        qrToken: trimmedQrToken,
       });
 
       // Penanda ini ditulis dalam transaksi yang sama dengan presensi.
@@ -725,11 +718,12 @@ export async function submitPraktikanAttendance({
           // Identitas Praktikan.
           userId: trimmedUid,
 
-          // Identitas sesi dan laboratorium.
+          // Identitas sesi, kelas, dan ruangan.
           sessionId: trimmedSessionId,
+          classId,
           labId,
 
-          // Nominal sesuai konfigurasi laboratorium.
+          // Nominal yang dibekukan pada sesi.
           nominal: latestNominalDenda,
 
           // Status awal denda.
@@ -793,7 +787,7 @@ export async function submitPraktikanAttendance({
         )
       ) {
         throw new Error(
-          'Presensi tidak dapat disimpan karena nominal denda laboratorium belum dikonfigurasi dengan benar. Hubungi Aslab.',
+          'Presensi tidak dapat disimpan karena nominal denda sesi ini belum tercatat. Hubungi Aslab untuk mengatur denda mata kuliah.',
         );
       }
 

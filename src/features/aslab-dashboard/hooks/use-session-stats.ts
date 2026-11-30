@@ -1,12 +1,13 @@
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
 
+import { subscribeActiveClassMembers } from '@/features/academic/services/class-member-service';
 import { db } from '@/lib/firebase';
 
 /**
  * Rekap kehadiran untuk sesi yang sedang tampil (bukan semua sesi, agar ringan):
  * hadir & terlambat dari `sessions/{id}/attendance`, izin diterima dari `leaveRequests`,
- * jumlah peserta dari `classes/{classId}/members`. Real-time.
+ * jumlah peserta dari praktikan aktif `classMembers`. Real-time.
  */
 
 export interface SessionStats {
@@ -72,10 +73,11 @@ export function useSessionStats(
   useEffect(() => {
     const classIds = classKey ? classKey.split('|') : [];
     const unsubscribers = classIds.map((classId) =>
-      onSnapshot(
-        collection(db, 'classes', classId, 'members'),
-        (snapshot) => setMemberCounts((previous) => ({ ...previous, [classId]: snapshot.size })),
+      subscribeActiveClassMembers(
+        classId,
+        (members) => setMemberCounts((previous) => ({ ...previous, [classId]: members.length })),
         () => undefined,
+        'praktikan',
       ),
     );
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());

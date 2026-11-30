@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
+import { Image } from 'expo-image';
+import { useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Image,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -10,68 +10,175 @@ import {
   Text,
   TextInput,
   type TextInputProps,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { FONT } from '@/constants/fonts';
-import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
 
-/** Kerangka layar login/registrasi: logo SiPrak, judul, dan konten form. */
+import { FigmaIcon } from '@/components/common/FigmaIcon';
+import { BORDER_COLOR } from '@/constants/colors';
+import { FONT } from '@/constants/fonts';
+
+/**
+ * Komponen layar Masuk & Daftar sesuai frame Figma "LOGIN" dan "DAFTAR": latar biru
+ * dengan dua kelompok lingkaran CIRCLES di pojok bawah, label putih, kolom input putih,
+ * dan tombol oranye.
+ */
+
+const C = {
+  sky: '#65D0F4',
+  accent: '#F47321',
+  white: '#FFFFFF',
+  ink: '#000000',
+  muted: '#8E8E93',
+  red: '#FF383C',
+};
+
+/** Lebar layar desain (pt); ukuran lingkaran ikut lebar layar. */
+const DESIGN_WIDTH = 402;
+/** Jari-jari lingkaran terluar: kanan (pusat di pojok kanan bawah) & kiri (pojok kiri bawah). */
+const RIGHT_RADIUS = 298;
+const LEFT_RADIUS = 204;
+/** Layar Daftar: lingkaran diturunkan supaya tombol Daftar tidak menumpuk di atasnya. */
+const CIRCLES_DROP_LARGE = 120;
+
+const CIRCLES_IMAGE = require('../../../assets/icons/figma/CIRCLES.png');
+const LOGO_IMAGE = require('../../../assets/images/siprak-logo.png');
+
+/** Dua kelompok lingkaran oranye di bawah layar, di belakang form. */
+function BottomCircles({ drop = 0 }: { drop?: number }) {
+  const { width } = useWindowDimensions();
+  const scale = width / DESIGN_WIDTH;
+  const right = RIGHT_RADIUS * scale;
+  const left = LEFT_RADIUS * scale;
+  // `drop`: geser lingkaran ke bawah (pt) supaya tidak berada di belakang tombol.
+  const shift = drop * scale;
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Image
+        source={CIRCLES_IMAGE}
+        contentFit="contain"
+        style={[styles.circles, { bottom: -left - shift, height: left * 2, left: -left, width: left * 2 }]}
+      />
+      <Image
+        source={CIRCLES_IMAGE}
+        contentFit="contain"
+        style={[styles.circles, { bottom: -right - shift, height: right * 2, right: -right, width: right * 2 }]}
+      />
+    </View>
+  );
+}
+
+/**
+ * Kerangka layar Masuk/Daftar.
+ * - `logo`: tampilkan logo SiPrak di atas judul (layar Masuk).
+ * - `variant="large"`: judul besar tanpa logo, rata atas (layar Daftar).
+ */
 export function AuthShell({
   title,
   subtitle,
   children,
+  logo = true,
+  variant = 'default',
 }: {
   title: string;
   subtitle: string;
   children: ReactNode;
+  logo?: boolean;
+  variant?: 'default' | 'large';
 }) {
+  const large = variant === 'large';
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={styles.root}>
       <StatusBar barStyle="dark-content" />
+      <BottomCircles drop={large ? CIRCLES_DROP_LARGE : 0} />
 
-      <KeyboardAvoidingView
-        behavior="padding"
-        style={styles.flex}
-      >
-        <ScrollView
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={styles.brand}>
-            <Image
-              source={require('../../../assets/images/siprak-logo.png')}
-              style={styles.logo}
-              accessibilityRole="image"
-              accessibilityLabel="Logo SiPrak"
-            />
-          </View>
+      <SafeAreaView style={styles.flex}>
+        <KeyboardAvoidingView behavior="padding" style={styles.flex}>
+          <ScrollView
+            contentContainerStyle={[styles.content, large ? styles.contentTop : styles.contentCenter]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {logo && !large ? (
+              <Image
+                source={LOGO_IMAGE}
+                style={styles.logo}
+                contentFit="contain"
+                accessibilityRole="image"
+                accessibilityLabel="Logo SiPrak"
+              />
+            ) : null}
 
-          <View style={styles.headingContainer}>
-            <Text style={styles.title}>{title}</Text>
-            <Text style={styles.subtitle}>{subtitle}</Text>
-          </View>
-
-          {children}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+            {large ? (
+              <>
+                {/* Daftar: judul, subjudul, form, dan tautan dipusatkan di tengah halaman. */}
+                <View style={styles.centerBlock}>
+                  <View style={styles.headingLarge}>
+                    <Text style={styles.titleLarge} accessibilityRole="header">
+                      {title}
+                    </Text>
+                    {subtitle ? <Text style={[styles.subtitle, styles.subtitleLarge]}>{subtitle}</Text> : null}
+                  </View>
+                  <View style={styles.form}>{children}</View>
+                </View>
+              </>
+            ) : (
+              <>
+                <View style={styles.heading}>
+                  <Text style={styles.title} accessibilityRole="header">
+                    {title}
+                  </Text>
+                  {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+                </View>
+                <View style={styles.form}>{children}</View>
+              </>
+            )}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 interface AuthFieldProps extends TextInputProps {
   label: string;
+  /** Tanda bintang merah setelah label (kolom wajib). */
+  required?: boolean;
+  /** Kolom kata sandi dengan tombol tampilkan/sembunyikan. */
+  password?: boolean;
 }
 
-export function AuthField({ label, style, ...inputProps }: AuthFieldProps) {
+export function AuthField({ label, required = false, password = false, style, ...inputProps }: AuthFieldProps) {
+  const [visible, setVisible] = useState(false);
+
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
-      <TextInput
-        placeholderTextColor="#999999"
-        style={[styles.input, style]}
-        {...inputProps}
-      />
+      <Text style={styles.label}>
+        {label}
+        {required ? <Text style={styles.required}>*</Text> : null}
+      </Text>
+      <View style={styles.inputBox}>
+        <TextInput
+          placeholderTextColor={C.muted}
+          style={[styles.input, style]}
+          secureTextEntry={password && !visible}
+          {...inputProps}
+        />
+        {password ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+            hitSlop={10}
+            onPress={() => setVisible((value) => !value)}
+            style={({ pressed }) => [styles.eye, pressed && styles.pressed]}
+          >
+            <FigmaIcon name={visible ? 'show' : 'hide'} size={20} color={C.muted} />
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -86,50 +193,56 @@ export function AuthError({ message }: { message: string }) {
   );
 }
 
+
 export function AuthButton({
   title,
   onPress,
   loading = false,
   disabled = false,
   variant = 'primary',
+  icon,
+  spaced = false,
 }: {
   title: string;
   onPress: () => void;
   loading?: boolean;
   disabled?: boolean;
   variant?: 'primary' | 'secondary';
+  /** `login`: ikon masuk di kiri judul. */
+  icon?: 'login';
+  /** Jarak lebih lega dari kolom terakhir (layar Daftar). */
+  spaced?: boolean;
 }) {
   const isPrimary = variant === 'primary';
   const inactive = disabled || loading;
 
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: inactive, busy: loading }}
       disabled={inactive}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
+        spaced && styles.buttonSpaced,
         isPrimary ? styles.buttonPrimary : styles.buttonSecondary,
-        inactive && isPrimary && styles.buttonDisabled,
+        inactive && styles.buttonInactive,
         pressed && !inactive && styles.pressed,
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={isPrimary ? '#FFFFFF' : '#000000'} />
+        <ActivityIndicator color={isPrimary ? C.white : C.accent} />
       ) : (
-        <Text
-          style={[
-            styles.buttonText,
-            isPrimary ? styles.buttonTextPrimary : styles.buttonTextSecondary,
-          ]}
-        >
-          {title}
-        </Text>
+        <>
+          {icon === 'login' && isPrimary ? <FigmaIcon name="login" size={22} color={C.white} /> : null}
+          <Text style={[styles.buttonText, !isPrimary && styles.buttonTextSecondary]}>{title}</Text>
+        </>
       )}
     </Pressable>
   );
 }
 
-/** Tautan teks kecil, mis. "Belum punya akun? Daftar". */
+/** Tautan teks, mis. "Belum punya akun? Daftar di sini". */
 export function AuthLink({
   prompt,
   action,
@@ -142,7 +255,7 @@ export function AuthLink({
   return (
     <View style={styles.linkRow}>
       <Text style={styles.linkPrompt}>{prompt} </Text>
-      <Pressable onPress={onPress} hitSlop={8}>
+      <Pressable accessibilityRole="link" onPress={onPress} hitSlop={8}>
         <Text style={styles.linkAction}>{action}</Text>
       </Pressable>
     </View>
@@ -151,119 +264,174 @@ export function AuthLink({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  safeArea: {
+  root: {
+    backgroundColor: C.sky,
     flex: 1,
-    backgroundColor: PAGE_BG,
+  },
+  circles: {
+    position: 'absolute',
   },
   content: {
     flexGrow: 1,
-    justifyContent: 'center',
-    gap: 20,
-    padding: 22,
-    paddingTop: 36,
-    paddingBottom: 36,
+    paddingBottom: 32,
+    paddingHorizontal: 26,
   },
-  brand: {
-    alignItems: 'center',
-    gap: 7,
-    marginBottom: 4,
+  // Masuk: blok form sedikit di atas tengah layar.
+  contentCenter: {
+    justifyContent: 'center',
+    paddingBottom: 140,
+  },
+  // Daftar: judul besar di atas.
+  contentTop: {
+    paddingTop: 20,
   },
   logo: {
-    height: 96,
-    width: 96,
+    alignSelf: 'center',
+    height: 93,
+    marginBottom: 12,
+    width: 100,
   },
-  headingContainer: {
-    gap: 7,
+  heading: {
+    alignItems: 'center',
+    gap: 2,
+    marginBottom: 14,
+  },
+  headingLarge: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  centerBlock: {
+    flex: 1,
+    gap: 18,
+    justifyContent: 'center',
+    paddingVertical: 16,
   },
   title: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    fontSize: 25,
+    color: C.white,
+    fontFamily: FONT.bold,
+    fontSize: 22,
+    letterSpacing: -1,
+    lineHeight: 28,
+    textAlign: 'center',
+  },
+  titleLarge: {
+    color: C.white,
+    fontFamily: FONT.bold,
+    fontSize: 32,
+    letterSpacing: -1.6,
+    lineHeight: 40,
     textAlign: 'center',
   },
   subtitle: {
-    fontFamily: FONT.regular,
-    color: '#666666',
-    fontSize: 12,
-    lineHeight: 21,
+    color: C.white,
+    fontFamily: FONT.medium,
+    fontSize: 12.5,
+    letterSpacing: -0.3,
     textAlign: 'center',
   },
+  subtitleLarge: {
+    fontSize: 11.5,
+    letterSpacing: -0.4,
+  },
+  form: {
+    gap: 13,
+  },
   field: {
-    gap: 6,
+    gap: 5,
   },
   label: {
-    fontFamily: FONT.bold,
-    color: '#000000',
-    fontSize: 13,
+    color: C.white,
+    fontFamily: FONT.semibold,
+    fontSize: 14,
+    letterSpacing: -0.4,
   },
-  input: {
-    fontFamily: FONT.regular,
-    backgroundColor: '#FFFFFF',
+  required: {
+    color: C.red,
+  },
+  inputBox: {
+    alignItems: 'center',
+    backgroundColor: C.white,
     borderColor: BORDER_COLOR,
     borderRadius: 14,
     borderWidth: 1,
-    color: '#000000',
-    fontSize: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
+    flexDirection: 'row',
+    height: 48,
+  },
+  input: {
+    color: C.ink,
+    flex: 1,
+    fontFamily: FONT.regular,
+    fontSize: 14.5,
+    height: '100%',
+    letterSpacing: -0.2,
+    paddingHorizontal: 15,
+  },
+  eye: {
+    paddingRight: 14,
   },
   errorBox: {
-    backgroundColor: '#F2F2F2',
-    borderColor: '#000000',
+    backgroundColor: C.white,
+    borderColor: C.red,
     borderRadius: 12,
     borderWidth: 1,
-    padding: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
   errorText: {
-    fontFamily: FONT.regular,
-    color: '#000000',
-    fontSize: 12,
-    lineHeight: 18,
+    color: C.red,
+    fontFamily: FONT.medium,
+    fontSize: 12.5,
+    lineHeight: 17,
   },
   button: {
     alignItems: 'center',
     borderRadius: 14,
+    flexDirection: 'row',
+    gap: 8,
+    height: 48,
     justifyContent: 'center',
-    minHeight: 50,
-    padding: 16,
+    marginTop: 3,
+  },
+  buttonSpaced: {
+    marginTop: 13,
   },
   buttonPrimary: {
-    backgroundColor: '#F47321',
+    backgroundColor: C.accent,
   },
   buttonSecondary: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#000000',
-    borderWidth: 1,
+    backgroundColor: C.white,
   },
-  buttonDisabled: {
-    backgroundColor: '#999999',
+  buttonInactive: {
+    opacity: 0.6,
   },
   buttonText: {
-    fontFamily: FONT.bold,
-    fontSize: 14,
-  },
-  buttonTextPrimary: {
-    color: '#FFFFFF',
+    color: C.white,
+    fontFamily: FONT.semibold,
+    fontSize: 18,
+    letterSpacing: -0.5,
   },
   buttonTextSecondary: {
-    color: '#000000',
+    color: C.accent,
   },
   linkRow: {
     alignItems: 'center',
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
   },
   linkPrompt: {
+    color: C.white,
     fontFamily: FONT.regular,
-    color: '#666666',
-    fontSize: 12,
+    fontSize: 14,
+    letterSpacing: -0.3,
   },
   linkAction: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    fontSize: 12,
+    color: C.white,
+    fontFamily: FONT.bold,
+    fontSize: 14,
+    letterSpacing: -0.3,
   },
   pressed: {
-    opacity: 0.65,
+    opacity: 0.7,
   },
 });

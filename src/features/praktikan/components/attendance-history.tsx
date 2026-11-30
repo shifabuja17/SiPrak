@@ -16,6 +16,7 @@ import FilterDropdown, { FilterChip, type FilterOption } from './filter-dropdown
 import HistoryHeader from './history-header';
 import { BookIcon, FunnelIcon } from './praktikan-home-icons';
 import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
+import { isAttendancePresent } from '@/features/praktikan/services/praktikan-attendance';
 
 /**
  * Riwayat Kehadiran Praktikan sesuai desain Figma "RIWAYAT KEHADIRAN PRAKTIKAN":
@@ -143,12 +144,13 @@ export function buildHistoryEntries(
       dayKey: session.waktuMulai ? wibDayKey(session.waktuMulai) : null,
       sortTime: session.waktuMulai?.getTime() ?? session.createdAt?.getTime() ?? 0,
     };
-    if (attendance) {
+    if (isAttendancePresent(attendance)) {
+      const byAsprak = !!attendance.correctedBy;
       list.push({
         ...base,
         kind: 'hadir',
-        recordedTime: formatAttendanceTimeWIB(attendance.waktu),
-        recordedBy: 'Praktikan',
+        recordedTime: formatAttendanceTimeWIB(byAsprak ? (attendance.correctedAt ?? attendance.waktu) : attendance.waktu),
+        recordedBy: byAsprak ? 'Asisten Praktikum' : 'Praktikan',
       });
     } else if (leave?.status === 'diterima') {
       list.push({

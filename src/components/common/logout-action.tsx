@@ -2,31 +2,13 @@ import { useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
+import { FigmaIcon } from '@/components/common/FigmaIcon';
 import { FONT } from '@/constants/fonts';
 import { useAuth } from '@/context/AuthContext';
 import { BORDER_COLOR } from '@/constants/colors';
 
 const DANGER = '#E00000';
 
-function LogoutIcon({ size = 19 }: { size?: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M10 4H5C3.9 4 3 4.9 3 6V18C3 19.1 3.9 20 5 20H10"
-        stroke="#FFFFFF"
-        strokeWidth={1.8}
-        strokeLinecap="round"
-      />
-      <Path
-        d="M14 8L18 12L14 16M8 12H18"
-        stroke="#FFFFFF"
-        strokeWidth={1.8}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
 
 function AlertIcon() {
   return (
@@ -83,7 +65,7 @@ export default function LogoutAction({
           pressed && styles.pressed,
         ]}
       >
-        <LogoutIcon size={variant === 'block' ? 20 : 19} />
+        <FigmaIcon name="logout" size={variant === 'block' ? 22 : 19} color="#FFFFFF" />
         <Text style={[styles.logoutButtonText, variant === 'block' && styles.logoutBlockText]}>
           Keluar dari Akun
         </Text>
@@ -153,14 +135,18 @@ const styles = StyleSheet.create({
     minHeight: 50,
     paddingHorizontal: 15,
   },
+  // Ukuran sama dengan tombol Masuk/Daftar: tinggi 48, radius 14, teks semibold 18.
   logoutBlock: {
     backgroundColor: '#FF383C',
     borderRadius: 14,
-    minHeight: 40,
+    gap: 8,
+    height: 48,
+    minHeight: 48,
   },
   logoutBlockText: {
-    fontSize: 16,
-    letterSpacing: -0.4,
+    fontFamily: FONT.semibold,
+    fontSize: 18,
+    letterSpacing: -0.5,
   },
   logoutButtonText: {
     fontFamily: FONT.bold,

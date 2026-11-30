@@ -52,14 +52,15 @@ import {
 import {
   addSinglePraktikan,
   bulkInsertPraktikan,
-  getActiveCourseLabMembers,
-  getAllLaboratories,
-  getLabMembersForLab,
+  getActiveCourseClassMembers,
+  getClassTargets,
+  getClassMembersForClass,
   loadUsersLookupMap,
   type BulkInsertMembersResult,
-  type LabMember,
-} from '@/services/lab-members-service';
-import type { Laboratory } from '@/types/laboratory';
+  type ClassTarget,
+} from '@/features/academic/services/class-member-service';
+import type { ClassMember } from '@/features/academic/types';
+import { isAslabRole } from '@/types/user';
 import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 type PraktikanInsertMode = 'single' | 'bulk';
@@ -71,15 +72,12 @@ const MODE_OPTIONS: { key: PraktikanInsertMode; label: string }[] = [
 
 const EMPTY_USERS_MAP: UsersLookupMap = buildUsersLookupMap([]);
 
-function isAslabRole(rawRole: unknown): boolean {
-  return typeof rawRole === 'string' && rawRole.trim().toUpperCase() === 'ASLAB';
-}
 
 /**
  * Layar khusus tambah Praktikan (Single & Bulk CSV/XLSX) untuk Aslab (FR-05).
  */
 export default function PraktikanInsertScreen() {
-  const { labId: routeLabIdParam } = useLocalSearchParams<{ labId?: string }>();
+  const { classId: routeLabIdParam } = useLocalSearchParams<{ classId?: string }>();
   const initialLabId =
     (Array.isArray(routeLabIdParam) ? routeLabIdParam[0] : routeLabIdParam)?.trim() ??
     '';
@@ -89,15 +87,15 @@ export default function PraktikanInsertScreen() {
 
   const [mode, setMode] = useState<PraktikanInsertMode>('single');
 
-  // Data laboratorium tujuan & konteks keanggotaan
-  const [laboratories, setLaboratories] = useState<Laboratory[]>([]);
+  // Data kelas tujuan & konteks keanggotaan
+  const [laboratories, setLaboratories] = useState<ClassTarget[]>([]);
   const [selectedLabId, setSelectedLabId] = useState<string>(initialLabId);
   const [loadingContext, setLoadingContext] = useState(false);
   const [contextError, setContextError] = useState<string | null>(null);
 
   const [usersMap, setUsersMap] = useState<UsersLookupMap>(EMPTY_USERS_MAP);
-  const [existingMembers, setExistingMembers] = useState<LabMember[]>([]);
-  const [courseLabMembers, setCourseLabMembers] = useState<LabMember[]>([]);
+  const [existingMembers, setExistingMembers] = useState<ClassMember[]>([]);
+  const [courseClassMembers, setCourseClassMembers] = useState<ClassMember[]>([]);
 
   // Mode Single Insert
   const [searchQuery, setSearchQuery] = useState('');
@@ -137,9 +135,7 @@ export default function PraktikanInsertScreen() {
       laboratories.map((lab) => ({
         value: lab.id,
         label: lab.nama,
-        detail: lab.mataKuliahId
-          ? `Mata Kuliah: ${lab.mataKuliahId}${lab.lokasi ? ` • ${lab.lokasi}` : ''}`
-          : lab.lokasi || undefined,
+        detail: `${lab.periode}${lab.lokasi ? ` • ${lab.lokasi}` : ''}`,
       })),
     [laboratories],
   );
@@ -149,7 +145,7 @@ export default function PraktikanInsertScreen() {
     setContextError(null);
     try {
       const [labs, loadedUsers] = await Promise.all([
-        getAllLaboratories(),
+        getClassTargets(),
         loadUsersLookupMap(),
       ]);
       setLaboratories(labs);
@@ -165,7 +161,7 @@ export default function PraktikanInsertScreen() {
       setContextError(
         error instanceof Error
           ? error.message
-          : 'Gagal memuat daftar laboratorium dan pengguna.',
+          : 'Gagal memuat daftar kelas dan pengguna.',
       );
     } finally {
       setLoadingContext(false);
@@ -177,23 +173,21 @@ export default function PraktikanInsertScreen() {
     loadInitialData();
   }, [authLoading, isAuthorized, loadInitialData]);
 
-  const refreshLabMembershipContext = useCallback(
-    async (lab: Laboratory | null) => {
+  const refreshClassMembershipContext = useCallback(
+    async (lab: ClassTarget | null) => {
       if (!lab) {
         setExistingMembers([]);
-        setCourseLabMembers([]);
-        return { members: [] as LabMember[], courseMembers: [] as LabMember[] };
+        setCourseClassMembers([]);
+        return { members: [] as ClassMember[], courseMembers: [] as ClassMember[] };
       }
 
       const [members, courseMembers] = await Promise.all([
-        getLabMembersForLab(lab.id),
-        lab.mataKuliahId
-          ? getActiveCourseLabMembers(lab.mataKuliahId, lab.id)
-          : Promise.resolve([] as LabMember[]),
+        getClassMembersForClass(lab.id),
+        getActiveCourseClassMembers(lab),
       ]);
 
       setExistingMembers(members);
-      setCourseLabMembers(courseMembers);
+      setCourseClassMembers(courseMembers);
       return { members, courseMembers };
     },
     [],
@@ -202,14 +196,14 @@ export default function PraktikanInsertScreen() {
   useEffect(() => {
     if (authLoading || !isAuthorized || !selectedLab) {
       setExistingMembers([]);
-      setCourseLabMembers([]);
+      setCourseClassMembers([]);
       return;
     }
 
     let active = true;
     setContextError(null);
 
-    refreshLabMembershipContext(selectedLab)
+    refreshClassMembershipContext(selectedLab)
       .then(async ({ members, courseMembers }) => {
         if (!active || parsedRows.length === 0) return;
         const revalidated = await validatePraktikanRows(
@@ -217,7 +211,7 @@ export default function PraktikanInsertScreen() {
           selectedLab.id,
           members,
           usersMap,
-          { courseLabMembers: courseMembers, previousRows: reviewRows },
+          { courseMembers: courseMembers, previousRows: reviewRows },
         );
         if (!active) return;
         setReviewRows(revalidated);
@@ -227,7 +221,7 @@ export default function PraktikanInsertScreen() {
         setContextError(
           error instanceof Error
             ? error.message
-            : 'Gagal memuat data anggota laboratorium.',
+            : 'Gagal memuat data anggota kelas.',
         );
       });
 
@@ -239,7 +233,7 @@ export default function PraktikanInsertScreen() {
   }, [authLoading, isAuthorized, selectedLab?.id, usersMap]);
 
   const existingMemberByUserId = useMemo(() => {
-    const map = new Map<string, LabMember>();
+    const map = new Map<string, ClassMember>();
     for (const member of existingMembers) {
       map.set(member.userId, member);
     }
@@ -247,14 +241,14 @@ export default function PraktikanInsertScreen() {
   }, [existingMembers]);
 
   const courseMemberByUserId = useMemo(() => {
-    const map = new Map<string, LabMember>();
-    for (const member of courseLabMembers) {
+    const map = new Map<string, ClassMember>();
+    for (const member of courseClassMembers) {
       if (member.aktif) {
         map.set(member.userId, member);
       }
     }
     return map;
-  }, [courseLabMembers]);
+  }, [courseClassMembers]);
 
   // Daftar kandidat akun khusus role PRAKTIKAN (tidak mencampur Asprak/Aslab)
   const praktikanCandidates = useMemo(() => {
@@ -277,7 +271,7 @@ export default function PraktikanInsertScreen() {
   const handleAddSinglePraktikan = useCallback(
     async (userId: string, nama: string) => {
       if (!selectedLab) {
-        setSingleError('Pilih laboratorium tujuan terlebih dahulu.');
+        setSingleError('Pilih kelas tujuan terlebih dahulu.');
         return;
       }
 
@@ -287,7 +281,7 @@ export default function PraktikanInsertScreen() {
       const existing = existingMemberByUserId.get(userId);
       if (existing?.aktif) {
         setSingleError(
-          `"${nama}" sudah terdaftar aktif sebagai ${existing.peran} di laboratorium ${selectedLab.nama}.`,
+          `"${nama}" sudah terdaftar aktif sebagai ${existing.peran} di kelas ${selectedLab.nama}.`,
         );
         return;
       }
@@ -295,7 +289,7 @@ export default function PraktikanInsertScreen() {
       const courseDup = courseMemberByUserId.get(userId);
       if (courseDup?.aktif) {
         setSingleError(
-          `"${nama}" sudah terdaftar aktif di laboratorium lain (${courseDup.labId}) pada mata kuliah ${selectedLab.mataKuliahId ?? ''}.`,
+          `"${nama}" sudah terdaftar aktif di kelas lain (${courseDup.classId}) pada mata kuliah ${selectedLab.mataKuliahId ?? ''}.`,
         );
         return;
       }
@@ -303,7 +297,7 @@ export default function PraktikanInsertScreen() {
       setSavingSingleUserId(userId);
       try {
         await addSinglePraktikan(selectedLab.id, userId);
-        await refreshLabMembershipContext(selectedLab);
+        await refreshClassMembershipContext(selectedLab);
         setSingleSuccess(
           `Praktikan "${nama}" berhasil ditambahkan ke ${selectedLab.nama}.`,
         );
@@ -311,7 +305,7 @@ export default function PraktikanInsertScreen() {
         setSingleError(
           error instanceof Error
             ? error.message
-            : 'Gagal menambahkan praktikan ke laboratorium.',
+            : 'Gagal menambahkan praktikan ke kelas.',
         );
       } finally {
         setSavingSingleUserId(null);
@@ -321,7 +315,7 @@ export default function PraktikanInsertScreen() {
       selectedLab,
       existingMemberByUserId,
       courseMemberByUserId,
-      refreshLabMembershipContext,
+      refreshClassMembershipContext,
     ],
   );
 
@@ -351,7 +345,7 @@ export default function PraktikanInsertScreen() {
 
     if (!selectedLab) {
       setBulkError(
-        'Pilih laboratorium tujuan terlebih dahulu sebelum mengunggah file.',
+        'Pilih kelas tujuan terlebih dahulu sebelum mengunggah file.',
       );
       return;
     }
@@ -368,14 +362,14 @@ export default function PraktikanInsertScreen() {
       });
 
       const { members, courseMembers } =
-        await refreshLabMembershipContext(selectedLab);
+        await refreshClassMembershipContext(selectedLab);
 
       const validated = await validatePraktikanRows(
         parsed.rows,
         selectedLab.id,
         members,
         usersMap,
-        { courseLabMembers: courseMembers },
+        { courseMembers: courseMembers },
       );
 
       setUploadedFileMeta({
@@ -397,7 +391,7 @@ export default function PraktikanInsertScreen() {
     } finally {
       setUploadingFile(false);
     }
-  }, [selectedLab, refreshLabMembershipContext, usersMap]);
+  }, [selectedLab, refreshClassMembershipContext, usersMap]);
 
   const handleToggleBulkRow = useCallback(
     (rowId: string) => {
@@ -413,7 +407,7 @@ export default function PraktikanInsertScreen() {
   const handleEditBulkRow = useCallback(
     async (rowId: string, updatedRaw: Record<string, string>) => {
       if (!selectedLab) {
-        throw new Error('Laboratorium tujuan belum dipilih.');
+        throw new Error('Kelas tujuan belum dipilih.');
       }
 
       const nextRows = await updatePraktikanRowAndRevalidate(
@@ -423,7 +417,7 @@ export default function PraktikanInsertScreen() {
         selectedLab.id,
         existingMembers,
         usersMap,
-        { courseLabMembers },
+        { courseMembers: courseClassMembers },
       );
 
       setReviewRows(nextRows);
@@ -434,7 +428,7 @@ export default function PraktikanInsertScreen() {
         })),
       );
     },
-    [selectedLab, reviewRows, existingMembers, usersMap, courseLabMembers],
+    [selectedLab, reviewRows, existingMembers, usersMap, courseClassMembers],
   );
 
   const handleConfirmBulkSave = useCallback(async () => {
@@ -451,7 +445,7 @@ export default function PraktikanInsertScreen() {
     try {
       const result = await bulkInsertPraktikan(selectedLab.id, reviewRows);
       setCommitResult(result);
-      await refreshLabMembershipContext(selectedLab);
+      await refreshClassMembershipContext(selectedLab);
     } catch (error) {
       setBulkError(
         error instanceof Error
@@ -465,7 +459,7 @@ export default function PraktikanInsertScreen() {
     selectedLab,
     bulkSummary.accepted,
     reviewRows,
-    refreshLabMembershipContext,
+    refreshClassMembershipContext,
   ]);
 
   const handleCloseResultModal = useCallback(() => {
@@ -475,7 +469,7 @@ export default function PraktikanInsertScreen() {
       setParsedRows([]);
       setReviewRows([]);
       setUploadedFileMeta(null);
-      setBulkMessage('Data Praktikan berhasil disimpan ke laboratorium.');
+      setBulkMessage('Data Praktikan berhasil disimpan ke kelas.');
     }
   }, [commitResult]);
 
@@ -508,16 +502,16 @@ export default function PraktikanInsertScreen() {
 
       <ScreenTitle
         title="Tambah Praktikan"
-        subtitle="Daftarkan akun ber-role Praktikan ke laboratorium tujuan via Single Insert atau Bulk CSV/XLSX."
+        subtitle="Daftarkan akun ber-role Praktikan ke kelas tujuan via Single Insert atau Bulk CSV/XLSX."
       />
 
       <SoftCard style={styles.selectorCard}>
-        <Text style={styles.sectionLabel}>Laboratorium Tujuan</Text>
+        <Text style={styles.sectionLabel}>Kelas Tujuan</Text>
         {loadingContext ? (
           <View style={styles.inlineLoading}>
             <ActivityIndicator size="small" color={UI.ink} />
             <Text style={styles.mutedSmall}>
-              Memuat laboratorium dan daftar praktikan...
+              Memuat kelas dan daftar praktikan...
             </Text>
           </View>
         ) : (
@@ -529,8 +523,8 @@ export default function PraktikanInsertScreen() {
               setSingleSuccess(null);
               setSingleError(null);
             }}
-            placeholder="Pilih laboratorium tujuan"
-            accessibilityLabel="Pilih laboratorium tujuan"
+            placeholder="Pilih kelas tujuan"
+            accessibilityLabel="Pilih kelas tujuan"
           />
         )}
 
@@ -657,7 +651,7 @@ export default function PraktikanInsertScreen() {
           <View style={styles.bottomBar}>
             <View style={styles.bottomInfo}>
               <Text style={styles.bottomLab}>
-                {selectedLab?.nama ?? 'Pilih Lab'}
+                {selectedLab?.nama ?? 'Pilih Kelas'}
               </Text>
               <Text style={styles.bottomStats}>
                 {bulkSummary.accepted} diterima • {bulkSummary.denied} ditolak
@@ -749,7 +743,7 @@ export default function PraktikanInsertScreen() {
                             tone="dark"
                           />
                         ) : isActiveCourseSibling ? (
-                          <Chip label="Aktif di Lab Lain" tone="soft" />
+                          <Chip label="Aktif di Kelas Lain" tone="soft" />
                         ) : isInactivePreviously ? (
                           <Chip label="Nonaktif" tone="soft" />
                         ) : (
@@ -760,11 +754,11 @@ export default function PraktikanInsertScreen() {
                       {isActiveHere ? (
                         <Text style={styles.blockedReason}>
                           Sudah terdaftar aktif sebagai {existing?.peran} di
-                          laboratorium ini.
+                          kelas ini.
                         </Text>
                       ) : isActiveCourseSibling ? (
                         <Text style={styles.blockedReason}>
-                          Sudah terdaftar aktif pada lab lain ({courseDup?.labId})
+                          Sudah terdaftar aktif pada kelas lain ({courseDup?.classId})
                           di mata kuliah yang sama.
                         </Text>
                       ) : null}
@@ -772,9 +766,9 @@ export default function PraktikanInsertScreen() {
                       <PillButton
                         label={
                           isActiveHere
-                            ? 'Sudah Terdaftar di Lab Ini'
+                            ? 'Sudah Terdaftar di Kelas Ini'
                             : isActiveCourseSibling
-                              ? 'Terdaftar di Lab Lain'
+                              ? 'Terdaftar di Kelas Lain'
                               : isInactivePreviously
                                 ? 'Aktifkan Kembali Praktikan'
                                 : '+ Tambah Praktikan'
@@ -844,7 +838,7 @@ export default function PraktikanInsertScreen() {
                     : 'Bulk Insert Praktikan Selesai'}
                 </Text>
                 <Text style={styles.resultSubtitle}>
-                  Laboratorium: {selectedLab?.nama ?? commitResult.labId}
+                  Kelas: {selectedLab?.nama ?? commitResult.classId}
                 </Text>
 
                 {commitResult.batchError ? (

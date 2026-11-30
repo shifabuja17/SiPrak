@@ -26,12 +26,12 @@ export {
   buildTemplateXlsxBase64,
   buildTemplateXlsxBytes,
   BULK_TEMPLATE_DEFINITIONS,
-  LAB_TEMPLATE_DEFINITION,
+  CLASS_TEMPLATE_DEFINITION,
   PRAKTIKAN_TEMPLATE_DEFINITION,
 } from './templates';
 export {
   downloadAsprakTemplate,
-  downloadLabTemplate,
+  downloadClassTemplate,
   downloadPraktikanTemplate,
   type TemplateDownloadResult,
 } from './template-download';
@@ -59,14 +59,6 @@ export {
 } from './components/bulk-review-list';
 export { default as BulkRowEditModal } from './components/bulk-row-edit-modal';
 export {
-  createLabBulkValidationSchema,
-  LAB_BULK_FIELDS,
-  LAB_BULK_REQUIRED_HEADERS,
-  normalizeLabDuplicateKey,
-  parseLocaleNumber,
-  type BulkLaboratoryItem,
-} from './lab-bulk-schema';
-export {
   ASPRAK_BULK_FIELDS,
   ASPRAK_BULK_REQUIRED_HEADERS,
   buildUsersLookupMap,
@@ -91,3 +83,11 @@ export {
   type ValidateAsprakRowsOptions,
   type ValidatePraktikanRowsOptions,
 } from './member-bulk-validators';
+export {
+  CLASS_BULK_REQUIRED_HEADERS,
+  createClassBulkSchema,
+  parseHari,
+  parseJam,
+  type BulkClassItem,
+  type BulkClassRoomOption,
+} from './class-bulk-schema';

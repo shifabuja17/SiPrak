@@ -5,16 +5,11 @@ import {
   subscribePraktikanSessions,
   type PraktikanSessionsPayload,
 } from '@/features/praktikan/services/praktikan-sessions';
-import type {
-  PraktikanClass,
-  PraktikanSchedule,
-  PraktikanSession,
-} from '@/features/praktikan/types';
+import type { PraktikanClass, PraktikanSession } from '@/features/praktikan/types';
 import { isPraktikanRole } from '@/types/user';
 
 export interface UsePraktikanSessionsResult {
   classes: PraktikanClass[];
-  schedules: PraktikanSchedule[];
   sessions: PraktikanSession[];
   totalClassCount: number;
   loading: boolean;
@@ -24,7 +19,6 @@ export interface UsePraktikanSessionsResult {
 
 const EMPTY_PAYLOAD: PraktikanSessionsPayload = {
   classes: [],
-  schedules: [],
   sessions: [],
   totalClassCount: 0,
 };
@@ -107,7 +101,6 @@ export function usePraktikanSessions(): UsePraktikanSessionsResult {
 
   return {
     classes: payload.classes,
-    schedules: payload.schedules,
     sessions: payload.sessions,
     totalClassCount: payload.totalClassCount,
     loading,

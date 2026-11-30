@@ -2,61 +2,17 @@ import * as XLSX from 'xlsx';
 
 import type { BulkTemplateDefinition, BulkTemplateKind } from './types';
 
-export const LAB_TEMPLATE_DEFINITION: BulkTemplateDefinition = {
-  kind: 'laboratories',
-  title: 'Template Bulk Laboratorium',
-  sheetName: 'Laboratorium',
-  fileBaseName: 'template_bulk_laboratorium',
-  headers: [
-    'nama',
-    'mataKuliahId',
-    'lokasi',
-    'lat',
-    'lng',
-    'radius',
-    'gracePeriodMenit',
-    'nominalDenda',
-  ],
-  requiredHeaders: [
-    'nama',
-    'mataKuliahId',
-    'lat',
-    'lng',
-    'radius',
-    'gracePeriodMenit',
-    'nominalDenda',
-  ],
+export const CLASS_TEMPLATE_DEFINITION: BulkTemplateDefinition = {
+  kind: 'classes',
+  title: 'Template Bulk Kelas',
+  sheetName: 'Kelas',
+  fileBaseName: 'template_bulk_kelas',
+  headers: ['kelas', 'ruangan', 'hari', 'jamMulai', 'jamSelesai'],
+  requiredHeaders: ['kelas', 'ruangan'],
   sampleRows: [
-    [
-      'Lab E Informatika',
-      'IF201-PBO',
-      'Gedung E FSM Lantai 2',
-      '-7.0482375',
-      '110.4407656',
-      '50',
-      '15',
-      '5000',
-    ],
-    [
-      'Lab F Jaringan Komputer',
-      'IF305-JARKOM',
-      'Gedung E FSM Lantai 3',
-      '-7.0483100',
-      '110.4408120',
-      '60',
-      '10',
-      '10000',
-    ],
-    [
-      'Lab Riset Kecerdasan Buatan',
-      'IF402-AI',
-      'Gedung AP FSM Lantai 1',
-      '-7.0490375',
-      '110.4414844',
-      '55',
-      '0',
-      '0',
-    ],
+    ['D1', 'Lab B Informatika', 'Senin', '13:00', '15:30'],
+    ['D2', 'Lab C Informatika', 'Selasa', '07:00', '09:30'],
+    ['E1', 'Lab D Informatika', '', '', ''],
   ],
 };
 
@@ -122,7 +78,7 @@ export const BULK_TEMPLATE_DEFINITIONS: Record<
   BulkTemplateKind,
   BulkTemplateDefinition
 > = {
-  laboratories: LAB_TEMPLATE_DEFINITION,
+  classes: CLASS_TEMPLATE_DEFINITION,
   praktikan: PRAKTIKAN_TEMPLATE_DEFINITION,
   asprak: ASPRAK_TEMPLATE_DEFINITION,
 };

@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AssistantLeaveRequestsScreen from '@/app/assistant/leave-requests';
 import AssistantHeader from '@/components/common/AssistantHeader';
 import SegmentedTabs from '@/components/common/SegmentedTabs';
+import SessionQrPanel from '@/features/attendance-qr/session-qr-panel';
 import PersonIcon from '@/components/common/person-icon';
 import { FONT } from '@/constants/fonts';
 import { auth } from '@/lib/firebase';
@@ -51,9 +52,10 @@ const STATUS_ORDER: Record<AttendanceStatus, number> = {
   tidak_hadir: 2,
 };
 
-type Section = 'rekap' | 'izin';
+type Section = 'qr' | 'rekap' | 'izin';
 
 const SECTIONS: { key: Section; label: string }[] = [
+  { key: 'qr', label: 'QR Presensi' },
   { key: 'rekap', label: 'Rekap Kehadiran' },
   { key: 'izin', label: 'Pengajuan Izin' },
 ];
@@ -67,7 +69,8 @@ export default function AssistantCheckAttendanceScreen() {
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
   const { sessions } = useAssistantSessions();
   const session = sessions.find((item) => item.id === sessionId);
-  const [section, setSection] = useState<Section>('rekap');
+  // Sesi yang sedang dibuka langsung menampilkan QR presensi.
+  const [section, setSection] = useState<Section>(session?.status === 'dibuka' ? 'qr' : 'rekap');
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -100,7 +103,9 @@ export default function AssistantCheckAttendanceScreen() {
       </View>
 
       <View style={styles.body}>
-        {section === 'rekap' ? (
+        {section === 'qr' ? (
+          <SessionQrPanel sessionId={sessionId} status={session?.status ?? ''} />
+        ) : section === 'rekap' ? (
           <AttendanceRecapList sessionId={sessionId} />
         ) : (
           <AssistantLeaveRequestsScreen sessionId={sessionId} />

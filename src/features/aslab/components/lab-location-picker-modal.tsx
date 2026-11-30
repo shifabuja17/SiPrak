@@ -24,13 +24,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { FONT } from '@/constants/fonts';
 import { getCurrentDeviceLocation } from '@/features/location/services/device-location';
 import { UI } from '@/features/praktikan/ui/praktikan-ui';
-import {
-  DEFAULT_LABORATORIES,
-  DEFAULT_LABORATORY_RADIUS_METERS,
-  validateLaboratoryCoordinates,
-} from '@/services/laboratory-service';
 
-import { parseNumericString } from '../utils/laboratory-form';
+import {
+  DEFAULT_ROOM_RADIUS_METERS as DEFAULT_LABORATORY_RADIUS_METERS,
+  parseNumericString,
+  ROOM_PRESETS as DEFAULT_LABORATORIES,
+  validateRoomCoordinates as validateLaboratoryCoordinates,
+} from '../utils/laboratory-form';
 import {
   FSM_UNDIP_DEFAULT_CENTER,
   RADIUS_PRESETS,

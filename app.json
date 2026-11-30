@@ -53,6 +53,13 @@
           "color": "#F47321",
           "defaultChannel": "siprak-default"
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Izinkan $(PRODUCT_NAME) mengakses kamera untuk memindai QR presensi dari asisten praktikum.",
+          "recordAudioAndroid": false
+        }
       ]
     ],
     "experiments": {

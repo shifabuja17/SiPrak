@@ -1,4 +1,12 @@
-import { LAB_MEMBER_ROLES, type LabMember } from '../../types/laboratory';
+/** Bentuk minimal keanggotaan kelas yang dibutuhkan validator (lihat `classMembers`). */
+export interface ExistingMember {
+  classId: string;
+  userId: string;
+  peran: 'praktikan' | 'asprak';
+  aktif: boolean;
+}
+
+const LAB_MEMBER_ROLES = { PRAKTIKAN: 'praktikan', ASPRAK: 'asprak' } as const;
 import type {
   BulkFieldSpec,
   BulkParsedRow,
@@ -41,7 +49,7 @@ export interface UserMatchResult {
 }
 
 export interface BulkPraktikanItem {
-  labId: string;
+  classId: string;
   userId: string;
   peran: typeof LAB_MEMBER_ROLES.PRAKTIKAN;
   nama: string;
@@ -51,7 +59,7 @@ export interface BulkPraktikanItem {
 }
 
 export interface BulkAsprakItem {
-  labId: string;
+  classId: string;
   userId: string;
   peran: typeof LAB_MEMBER_ROLES.ASPRAK;
   nama: string;
@@ -61,12 +69,12 @@ export interface BulkAsprakItem {
 }
 
 export type ExistingMembersInput =
-  | readonly LabMember[]
+  | readonly ExistingMember[]
   | ReadonlySet<string>;
 
 export interface ValidatePraktikanRowsOptions {
-  /** Anggota aktif pada lab lain di mata kuliah yang sama untuk mencegah praktikan terdaftar ganda di 1 matkul. */
-  courseLabMembers?: ExistingMembersInput;
+  /** Anggota aktif pada kelas lain di mata kuliah yang sama untuk mencegah praktikan terdaftar ganda di 1 matkul. */
+  courseMembers?: ExistingMembersInput;
   previousRows?: readonly BulkReviewRow<BulkPraktikanItem>[];
 }
 
@@ -228,20 +236,20 @@ export function matchUserAccount(
   };
 }
 
-function assertValidLabId(labId: string): string {
-  const trimmed = labId.trim();
+function assertValidClassId(classId: string): string {
+  const trimmed = classId.trim();
   if (!trimmed || trimmed.includes('/')) {
-    throw new Error('ID laboratorium tujuan wajib valid.');
+    throw new Error('ID kelas tujuan wajib valid.');
   }
   return trimmed;
 }
 
 function indexActiveMembers(input: ExistingMembersInput): {
   activeUserIds: Set<string>;
-  memberByUserId: Map<string, LabMember>;
+  memberByUserId: Map<string, ExistingMember>;
 } {
   const activeUserIds = new Set<string>();
-  const memberByUserId = new Map<string, LabMember>();
+  const memberByUserId = new Map<string, ExistingMember>();
 
   if (input instanceof Set) {
     for (const userId of input) {
@@ -251,7 +259,7 @@ function indexActiveMembers(input: ExistingMembersInput): {
     return { activeUserIds, memberByUserId };
   }
 
-  for (const member of input as readonly LabMember[]) {
+  for (const member of input as readonly ExistingMember[]) {
     memberByUserId.set(member.userId, member);
     if (member.aktif) {
       activeUserIds.add(member.userId);
@@ -310,12 +318,12 @@ export const PRAKTIKAN_BULK_FIELDS: readonly BulkFieldSpec[] = [
 ];
 
 export function createPraktikanBulkSchema(
-  labId: string,
+  classId: string,
   usersMap: UsersLookupMap,
-  targetMemberByUserId: ReadonlyMap<string, LabMember>,
-  courseMemberByUserId: ReadonlyMap<string, LabMember>,
+  targetMemberByUserId: ReadonlyMap<string, ExistingMember>,
+  courseMemberByUserId: ReadonlyMap<string, ExistingMember>,
 ): BulkValidationSchema<BulkPraktikanItem> {
-  const validLabId = assertValidLabId(labId);
+  const validClassId = assertValidClassId(classId);
 
   return {
     fields: PRAKTIKAN_BULK_FIELDS,
@@ -336,7 +344,7 @@ export function createPraktikanBulkSchema(
 
       return {
         data: {
-          labId: validLabId,
+          classId: validClassId,
           userId: match.user.uid,
           peran: LAB_MEMBER_ROLES.PRAKTIKAN,
           nama: nama || match.user.nama,
@@ -366,28 +374,28 @@ export function createPraktikanBulkSchema(
         const existingTarget = targetMemberByUserId.get(uid);
         if (existingTarget?.aktif) {
           return existingTarget.peran === LAB_MEMBER_ROLES.PRAKTIKAN
-            ? 'Praktikan ini sudah terdaftar aktif di laboratorium ini.'
-            : `Akun ini sudah terdaftar aktif di laboratorium ini sebagai ${existingTarget.peran}.`;
+            ? 'Praktikan ini sudah terdaftar aktif di kelas ini.'
+            : `Akun ini sudah terdaftar aktif di kelas ini sebagai ${existingTarget.peran}.`;
         }
         const existingCourse = courseMemberByUserId.get(uid);
         if (existingCourse?.aktif) {
-          return `Praktikan sudah terdaftar aktif pada lab lain (${existingCourse.labId}) di mata kuliah yang sama.`;
+          return `Praktikan sudah terdaftar aktif pada kelas lain (${existingCourse.classId}) di mata kuliah yang sama.`;
         }
       }
-      return 'Praktikan sudah terdaftar aktif di laboratorium ini.';
+      return 'Praktikan sudah terdaftar aktif di kelas ini.';
     },
   };
 }
 
 function buildPraktikanValidationContext(
-  labId: string,
+  classId: string,
   existingMembers: ExistingMembersInput,
   usersMap: UsersLookupMap,
-  courseLabMembers: ExistingMembersInput = [],
+  courseMembers: ExistingMembersInput = [],
 ) {
-  const validLabId = assertValidLabId(labId);
+  const validClassId = assertValidClassId(classId);
   const targetIndex = indexActiveMembers(existingMembers);
-  const courseIndex = indexActiveMembers(courseLabMembers);
+  const courseIndex = indexActiveMembers(courseMembers);
 
   const dbDuplicateKeys = new Set<string>();
   for (const uid of targetIndex.activeUserIds) {
@@ -398,7 +406,7 @@ function buildPraktikanValidationContext(
   }
 
   const schema = createPraktikanBulkSchema(
-    validLabId,
+    validClassId,
     usersMap,
     targetIndex.memberByUserId,
     courseIndex.memberByUserId,
@@ -412,16 +420,16 @@ function buildPraktikanValidationContext(
  */
 export async function validatePraktikanRows(
   rows: readonly BulkParsedRow[],
-  labId: string,
+  classId: string,
   existingMembers: ExistingMembersInput,
   usersMap: UsersLookupMap,
   options: ValidatePraktikanRowsOptions = {},
 ): Promise<BulkReviewRow<BulkPraktikanItem>[]> {
   const { schema, dbDuplicateKeys } = buildPraktikanValidationContext(
-    labId,
+    classId,
     existingMembers,
     usersMap,
-    options.courseLabMembers,
+    options.courseMembers,
   );
 
   return validateBulkRows(rows, schema, dbDuplicateKeys, options.previousRows);
@@ -435,16 +443,16 @@ export async function updatePraktikanRowAndRevalidate(
   rows: readonly BulkReviewRow<BulkPraktikanItem>[],
   rowId: string,
   updatedRaw: Record<string, string>,
-  labId: string,
+  classId: string,
   existingMembers: ExistingMembersInput,
   usersMap: UsersLookupMap,
   options: Omit<ValidatePraktikanRowsOptions, 'previousRows'> = {},
 ): Promise<BulkReviewRow<BulkPraktikanItem>[]> {
   const { schema, dbDuplicateKeys } = buildPraktikanValidationContext(
-    labId,
+    classId,
     existingMembers,
     usersMap,
-    options.courseLabMembers,
+    options.courseMembers,
   );
 
   return updateRowAndRevalidate(rows, rowId, updatedRaw, schema, dbDuplicateKeys);
@@ -496,11 +504,11 @@ export const ASPRAK_BULK_FIELDS: readonly BulkFieldSpec[] = [
 ];
 
 export function createAsprakBulkSchema(
-  labId: string,
+  classId: string,
   usersMap: UsersLookupMap,
-  targetMemberByUserId: ReadonlyMap<string, LabMember>,
+  targetMemberByUserId: ReadonlyMap<string, ExistingMember>,
 ): BulkValidationSchema<BulkAsprakItem> {
-  const validLabId = assertValidLabId(labId);
+  const validClassId = assertValidClassId(classId);
 
   return {
     fields: ASPRAK_BULK_FIELDS,
@@ -531,7 +539,7 @@ export function createAsprakBulkSchema(
 
       return {
         data: {
-          labId: validLabId,
+          classId: validClassId,
           userId: match.user.uid,
           peran: LAB_MEMBER_ROLES.ASPRAK,
           nama: nama || match.user.nama,
@@ -557,21 +565,21 @@ export function createAsprakBulkSchema(
         const existingTarget = targetMemberByUserId.get(uid);
         if (existingTarget?.aktif) {
           return existingTarget.peran === LAB_MEMBER_ROLES.ASPRAK
-            ? 'Asprak ini sudah terdaftar aktif di laboratorium ini.'
-            : `Akun ini sudah terdaftar aktif di laboratorium ini sebagai ${existingTarget.peran}.`;
+            ? 'Asprak ini sudah terdaftar aktif di kelas ini.'
+            : `Akun ini sudah terdaftar aktif di kelas ini sebagai ${existingTarget.peran}.`;
         }
       }
-      return 'Asprak sudah terdaftar aktif di laboratorium ini.';
+      return 'Asprak sudah terdaftar aktif di kelas ini.';
     },
   };
 }
 
 function buildAsprakValidationContext(
-  labId: string,
+  classId: string,
   existingMembers: ExistingMembersInput,
   usersMap: UsersLookupMap,
 ) {
-  const validLabId = assertValidLabId(labId);
+  const validClassId = assertValidClassId(classId);
   const targetIndex = indexActiveMembers(existingMembers);
 
   const dbDuplicateKeys = new Set<string>();
@@ -580,7 +588,7 @@ function buildAsprakValidationContext(
   }
 
   const schema = createAsprakBulkSchema(
-    validLabId,
+    validClassId,
     usersMap,
     targetIndex.memberByUserId,
   );
@@ -593,13 +601,13 @@ function buildAsprakValidationContext(
  */
 export async function validateAsprakRows(
   rows: readonly BulkParsedRow[],
-  labId: string,
+  classId: string,
   existingMembers: ExistingMembersInput,
   usersMap: UsersLookupMap,
   options: ValidateAsprakRowsOptions = {},
 ): Promise<BulkReviewRow<BulkAsprakItem>[]> {
   const { schema, dbDuplicateKeys } = buildAsprakValidationContext(
-    labId,
+    classId,
     existingMembers,
     usersMap,
   );
@@ -615,12 +623,12 @@ export async function updateAsprakRowAndRevalidate(
   rows: readonly BulkReviewRow<BulkAsprakItem>[],
   rowId: string,
   updatedRaw: Record<string, string>,
-  labId: string,
+  classId: string,
   existingMembers: ExistingMembersInput,
   usersMap: UsersLookupMap,
 ): Promise<BulkReviewRow<BulkAsprakItem>[]> {
   const { schema, dbDuplicateKeys } = buildAsprakValidationContext(
-    labId,
+    classId,
     existingMembers,
     usersMap,
   );

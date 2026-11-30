@@ -52,13 +52,14 @@ import {
 import {
   addSingleAsprak,
   bulkInsertAsprak,
-  getAllLaboratories,
-  getLabMembersForLab,
+  getClassTargets,
+  getClassMembersForClass,
   loadUsersLookupMap,
   type BulkInsertMembersResult,
-  type LabMember,
-} from '@/services/lab-members-service';
-import type { Laboratory } from '@/types/laboratory';
+  type ClassTarget,
+} from '@/features/academic/services/class-member-service';
+import type { ClassMember } from '@/features/academic/types';
+import { isAslabRole } from '@/types/user';
 import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 type AsprakInsertMode = 'single' | 'bulk';
@@ -70,15 +71,12 @@ const MODE_OPTIONS: { key: AsprakInsertMode; label: string }[] = [
 
 const EMPTY_USERS_MAP: UsersLookupMap = buildUsersLookupMap([]);
 
-function isAslabRole(rawRole: unknown): boolean {
-  return typeof rawRole === 'string' && rawRole.trim().toUpperCase() === 'ASLAB';
-}
 
 /**
  * Layar khusus penugasan/insert Asprak (Single & Bulk CSV/XLSX) untuk Aslab (FR-06).
  */
 export default function AsprakInsertScreen() {
-  const { labId: routeLabIdParam } = useLocalSearchParams<{ labId?: string }>();
+  const { classId: routeLabIdParam } = useLocalSearchParams<{ classId?: string }>();
   const initialLabId =
     (Array.isArray(routeLabIdParam) ? routeLabIdParam[0] : routeLabIdParam)?.trim() ??
     '';
@@ -88,14 +86,14 @@ export default function AsprakInsertScreen() {
 
   const [mode, setMode] = useState<AsprakInsertMode>('single');
 
-  // Data laboratorium tujuan & konteks anggota
-  const [laboratories, setLaboratories] = useState<Laboratory[]>([]);
+  // Data kelas tujuan & konteks anggota
+  const [laboratories, setLaboratories] = useState<ClassTarget[]>([]);
   const [selectedLabId, setSelectedLabId] = useState<string>(initialLabId);
   const [loadingContext, setLoadingContext] = useState(false);
   const [contextError, setContextError] = useState<string | null>(null);
 
   const [usersMap, setUsersMap] = useState<UsersLookupMap>(EMPTY_USERS_MAP);
-  const [existingMembers, setExistingMembers] = useState<LabMember[]>([]);
+  const [existingMembers, setExistingMembers] = useState<ClassMember[]>([]);
 
   // Mode Single Insert Asprak
   const [searchQuery, setSearchQuery] = useState('');
@@ -135,9 +133,7 @@ export default function AsprakInsertScreen() {
       laboratories.map((lab) => ({
         value: lab.id,
         label: lab.nama,
-        detail: lab.mataKuliahId
-          ? `Mata Kuliah: ${lab.mataKuliahId}${lab.lokasi ? ` • ${lab.lokasi}` : ''}`
-          : lab.lokasi || undefined,
+        detail: `${lab.periode}${lab.lokasi ? ` • ${lab.lokasi}` : ''}`,
       })),
     [laboratories],
   );
@@ -147,7 +143,7 @@ export default function AsprakInsertScreen() {
     setContextError(null);
     try {
       const [labs, loadedUsers] = await Promise.all([
-        getAllLaboratories(),
+        getClassTargets(),
         loadUsersLookupMap(),
       ]);
       setLaboratories(labs);
@@ -163,7 +159,7 @@ export default function AsprakInsertScreen() {
       setContextError(
         error instanceof Error
           ? error.message
-          : 'Gagal memuat daftar laboratorium dan akun Asprak.',
+          : 'Gagal memuat daftar kelas dan akun Asprak.',
       );
     } finally {
       setLoadingContext(false);
@@ -175,13 +171,13 @@ export default function AsprakInsertScreen() {
     loadInitialData();
   }, [authLoading, isAuthorized, loadInitialData]);
 
-  const refreshLabMembers = useCallback(async (labId: string) => {
+  const refreshClassMembers = useCallback(async (labId: string) => {
     if (!labId) {
       setExistingMembers([]);
-      return [] as LabMember[];
+      return [] as ClassMember[];
     }
 
-    const members = await getLabMembersForLab(labId);
+    const members = await getClassMembersForClass(labId);
     setExistingMembers(members);
     return members;
   }, []);
@@ -195,7 +191,7 @@ export default function AsprakInsertScreen() {
     let active = true;
     setContextError(null);
 
-    refreshLabMembers(selectedLab.id)
+    refreshClassMembers(selectedLab.id)
       .then(async (members) => {
         if (!active || parsedRows.length === 0) return;
         const revalidated = await validateAsprakRows(
@@ -213,7 +209,7 @@ export default function AsprakInsertScreen() {
         setContextError(
           error instanceof Error
             ? error.message
-            : 'Gagal memuat daftar anggota laboratorium.',
+            : 'Gagal memuat daftar anggota kelas.',
         );
       });
 
@@ -225,7 +221,7 @@ export default function AsprakInsertScreen() {
   }, [authLoading, isAuthorized, selectedLab?.id, usersMap]);
 
   const existingMemberByUserId = useMemo(() => {
-    const map = new Map<string, LabMember>();
+    const map = new Map<string, ClassMember>();
     for (const member of existingMembers) {
       map.set(member.userId, member);
     }
@@ -253,7 +249,7 @@ export default function AsprakInsertScreen() {
   const handleAddSingleAsprak = useCallback(
     async (userId: string, nama: string) => {
       if (!selectedLab) {
-        setSingleError('Pilih laboratorium tujuan terlebih dahulu.');
+        setSingleError('Pilih kelas tujuan terlebih dahulu.');
         return;
       }
 
@@ -263,7 +259,7 @@ export default function AsprakInsertScreen() {
       const existing = existingMemberByUserId.get(userId);
       if (existing?.aktif) {
         setSingleError(
-          `"${nama}" sudah terdaftar aktif sebagai ${existing.peran} di laboratorium ${selectedLab.nama}.`,
+          `"${nama}" sudah terdaftar aktif sebagai ${existing.peran} di kelas ${selectedLab.nama}.`,
         );
         return;
       }
@@ -271,7 +267,7 @@ export default function AsprakInsertScreen() {
       setSavingSingleUserId(userId);
       try {
         await addSingleAsprak(selectedLab.id, userId);
-        await refreshLabMembers(selectedLab.id);
+        await refreshClassMembers(selectedLab.id);
         setSingleSuccess(
           `Asprak "${nama}" berhasil ditugaskan ke ${selectedLab.nama} (ID: ${selectedLab.id}_${userId}).`,
         );
@@ -279,13 +275,13 @@ export default function AsprakInsertScreen() {
         setSingleError(
           error instanceof Error
             ? error.message
-            : 'Gagal menugaskan Asprak ke laboratorium.',
+            : 'Gagal menugaskan Asprak ke kelas.',
         );
       } finally {
         setSavingSingleUserId(null);
       }
     },
-    [selectedLab, existingMemberByUserId, refreshLabMembers],
+    [selectedLab, existingMemberByUserId, refreshClassMembers],
   );
 
   const handleDownloadTemplate = useCallback(async (format: BulkFileFormat) => {
@@ -314,7 +310,7 @@ export default function AsprakInsertScreen() {
 
     if (!selectedLab) {
       setBulkError(
-        'Pilih laboratorium tujuan terlebih dahulu sebelum mengunggah file.',
+        'Pilih kelas tujuan terlebih dahulu sebelum mengunggah file.',
       );
       return;
     }
@@ -330,7 +326,7 @@ export default function AsprakInsertScreen() {
         maxRows: BULK_MAX_ROWS,
       });
 
-      const members = await refreshLabMembers(selectedLab.id);
+      const members = await refreshClassMembers(selectedLab.id);
       const validated = await validateAsprakRows(
         parsed.rows,
         selectedLab.id,
@@ -357,7 +353,7 @@ export default function AsprakInsertScreen() {
     } finally {
       setUploadingFile(false);
     }
-  }, [selectedLab, refreshLabMembers, usersMap]);
+  }, [selectedLab, refreshClassMembers, usersMap]);
 
   const handleToggleBulkRow = useCallback(
     (rowId: string) => {
@@ -373,7 +369,7 @@ export default function AsprakInsertScreen() {
   const handleEditBulkRow = useCallback(
     async (rowId: string, updatedRaw: Record<string, string>) => {
       if (!selectedLab) {
-        throw new Error('Laboratorium tujuan belum dipilih.');
+        throw new Error('Kelas tujuan belum dipilih.');
       }
 
       const nextRows = await updateAsprakRowAndRevalidate(
@@ -410,7 +406,7 @@ export default function AsprakInsertScreen() {
     try {
       const result = await bulkInsertAsprak(selectedLab.id, reviewRows);
       setCommitResult(result);
-      await refreshLabMembers(selectedLab.id);
+      await refreshClassMembers(selectedLab.id);
     } catch (error) {
       setBulkError(
         error instanceof Error
@@ -420,7 +416,7 @@ export default function AsprakInsertScreen() {
     } finally {
       setCommittingBulk(false);
     }
-  }, [selectedLab, bulkSummary.accepted, reviewRows, refreshLabMembers]);
+  }, [selectedLab, bulkSummary.accepted, reviewRows, refreshClassMembers]);
 
   const handleCloseResultModal = useCallback(() => {
     const saved = (commitResult?.savedCount ?? 0) > 0;
@@ -430,7 +426,7 @@ export default function AsprakInsertScreen() {
       setReviewRows([]);
       setUploadedFileMeta(null);
       setBulkMessage(
-        'Penugasan Asprak berhasil disimpan ke labMembers dan langsung aktif sesuai Security Rules.',
+        'Penugasan Asprak berhasil disimpan dan langsung aktif di kelas.',
       );
     }
   }, [commitResult]);
@@ -464,16 +460,16 @@ export default function AsprakInsertScreen() {
 
       <ScreenTitle
         title="Tambah Asprak"
-        subtitle="Tugaskan akun ber-role Asprak ke laboratorium tujuan via Single Insert atau Bulk CSV/XLSX."
+        subtitle="Tugaskan akun ber-role Asprak ke kelas tujuan via Single Insert atau Bulk CSV/XLSX."
       />
 
       <SoftCard style={styles.selectorCard}>
-        <Text style={styles.sectionLabel}>Laboratorium Tujuan</Text>
+        <Text style={styles.sectionLabel}>Kelas Tujuan</Text>
         {loadingContext ? (
           <View style={styles.inlineLoading}>
             <ActivityIndicator size="small" color={UI.ink} />
             <Text style={styles.mutedSmall}>
-              Memuat laboratorium dan daftar akun Asprak...
+              Memuat kelas dan daftar akun Asprak...
             </Text>
           </View>
         ) : (
@@ -485,8 +481,8 @@ export default function AsprakInsertScreen() {
               setSingleSuccess(null);
               setSingleError(null);
             }}
-            placeholder="Pilih laboratorium tujuan"
-            accessibilityLabel="Pilih laboratorium tujuan"
+            placeholder="Pilih kelas tujuan"
+            accessibilityLabel="Pilih kelas tujuan"
           />
         )}
 
@@ -613,7 +609,7 @@ export default function AsprakInsertScreen() {
           <View style={styles.bottomBar}>
             <View style={styles.bottomInfo}>
               <Text style={styles.bottomLab}>
-                {selectedLab?.nama ?? 'Pilih Lab'}
+                {selectedLab?.nama ?? 'Pilih Kelas'}
               </Text>
               <Text style={styles.bottomStats}>
                 {bulkSummary.accepted} diterima • {bulkSummary.denied} ditolak
@@ -710,14 +706,14 @@ export default function AsprakInsertScreen() {
                       {isActiveHere ? (
                         <Text style={styles.blockedReason}>
                           Sudah terdaftar aktif sebagai {existing?.peran} di
-                          laboratorium ini.
+                          kelas ini.
                         </Text>
                       ) : null}
 
                       <PillButton
                         label={
                           isActiveHere
-                            ? 'Sudah Terdaftar di Lab Ini'
+                            ? 'Sudah Terdaftar di Kelas Ini'
                             : isInactivePreviously
                               ? 'Aktifkan Kembali Asprak'
                               : '+ Tugaskan Sebagai Asprak'
@@ -759,7 +755,7 @@ export default function AsprakInsertScreen() {
       <ConfirmModal
         visible={confirmBulkVisible}
         title="Simpan Asprak Terpilih?"
-        message={`Sebanyak ${bulkSummary.accepted} Asprak berstatus Accepted akan ditugaskan aktif ke "${selectedLab?.nama ?? ''}" (dokumen labMembers dengan peran "asprak") secara atomik.${bulkSummary.denied > 0 ? ` ${bulkSummary.denied} baris Denied/bermasalah akan dilewati.` : ''}`}
+        message={`Sebanyak ${bulkSummary.accepted} Asprak berstatus Accepted akan ditugaskan aktif ke "${selectedLab?.nama ?? ''}" secara atomik.${bulkSummary.denied > 0 ? ` ${bulkSummary.denied} baris Denied/bermasalah akan dilewati.` : ''}`}
         confirmText="Ya, Simpan Semua"
         cancelText="Periksa Lagi"
         onConfirm={handleConfirmBulkSave}
@@ -785,7 +781,7 @@ export default function AsprakInsertScreen() {
                     : 'Penugasan Bulk Asprak Selesai'}
                 </Text>
                 <Text style={styles.resultSubtitle}>
-                  Laboratorium: {selectedLab?.nama ?? commitResult.labId}
+                  Kelas: {selectedLab?.nama ?? commitResult.classId}
                 </Text>
 
                 {commitResult.batchError ? (

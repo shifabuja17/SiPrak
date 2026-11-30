@@ -77,7 +77,9 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
   const [message, setMessage] = useState<string | null>(null);
 
   const uid = user?.uid ?? null;
-  const role = profile?.role ?? null;
+  // Rules pushTokens mewajibkan role sama persis dengan dokumen users/{uid},
+  // jadi yang disimpan nilai asli dari Firestore, bukan role yang sudah dinormalkan.
+  const role = profile?.rawRole ?? profile?.role ?? null;
 
   // ========================================
   // REGISTRASI TOKEN

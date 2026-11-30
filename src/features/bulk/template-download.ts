@@ -7,7 +7,7 @@ import {
   buildTemplateCsv,
   buildTemplateXlsxBase64,
   buildTemplateXlsxBytes,
-  LAB_TEMPLATE_DEFINITION,
+  CLASS_TEMPLATE_DEFINITION,
   PRAKTIKAN_TEMPLATE_DEFINITION,
 } from './templates';
 import type { BulkFileFormat, BulkTemplateDefinition } from './types';
@@ -103,15 +103,6 @@ async function downloadTemplateFile(
 }
 
 /**
- * Mengunduh / membagikan file template khusus import Laboratorium (FR-04).
- */
-export function downloadLabTemplate(
-  format: BulkFileFormat = 'xlsx',
-): Promise<TemplateDownloadResult> {
-  return downloadTemplateFile(LAB_TEMPLATE_DEFINITION, format);
-}
-
-/**
  * Mengunduh / membagikan file template khusus import Praktikan (FR-04).
  */
 export function downloadPraktikanTemplate(
@@ -127,4 +118,9 @@ export function downloadAsprakTemplate(
   format: BulkFileFormat = 'xlsx',
 ): Promise<TemplateDownloadResult> {
   return downloadTemplateFile(ASPRAK_TEMPLATE_DEFINITION, format);
+}
+
+/** Mengunduh / membagikan template import Kelas. */
+export function downloadClassTemplate(format: BulkFileFormat = 'xlsx'): Promise<TemplateDownloadResult> {
+  return downloadTemplateFile(CLASS_TEMPLATE_DEFINITION, format);
 }

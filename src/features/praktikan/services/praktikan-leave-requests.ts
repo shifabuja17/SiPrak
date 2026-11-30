@@ -291,11 +291,13 @@ async function resolveLeaveWritePermissionError(
 
   let duplicateSnap;
   let attendanceSnap;
+  let sessionSnap;
 
   try {
-    [duplicateSnap, attendanceSnap] = await Promise.all([
+    [duplicateSnap, attendanceSnap, sessionSnap] = await Promise.all([
       getDocs(duplicateQuery),
       getDoc(attendanceRef),
+      getDoc(doc(db, 'sessions', sessionId)),
     ]);
   } catch (checkError) {
     const checkCode = (checkError as { code?: string })?.code;
@@ -427,11 +429,13 @@ export async function submitPraktikanLeaveRequest(
 
   let duplicateSnap;
   let attendanceSnap;
+  let sessionSnap;
 
   try {
-    [duplicateSnap, attendanceSnap] = await Promise.all([
+    [duplicateSnap, attendanceSnap, sessionSnap] = await Promise.all([
       getDocs(duplicateQuery),
       getDoc(attendanceRef),
+      getDoc(doc(db, 'sessions', sessionId)),
     ]);
   } catch (error) {
     throw mapPraktikanFirestoreError(error);
@@ -448,6 +452,11 @@ export async function submitPraktikanLeaveRequest(
     throw new Error(
       'Pengajuan izin tidak dapat dikirim karena presensi Anda pada sesi ini sudah tercatat.',
     );
+  }
+
+  const classId = sessionSnap.exists() ? sessionSnap.data().classId : null;
+  if (typeof classId !== 'string' || !classId) {
+    throw new Error('Sesi ini tidak terhubung ke kelas. Hubungi Asisten.');
   }
 
   const leaveDocRef = doc(
@@ -485,6 +494,7 @@ export async function submitPraktikanLeaveRequest(
       uid,
       nama,
       sessionId,
+      classId,
       alasan,
       kategoriAI,
       sentimenAI,

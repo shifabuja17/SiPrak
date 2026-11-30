@@ -10,7 +10,7 @@ const ASSISTANT_TABS: PillTab[] = [
 
 /**
  * Tab bar Asisten: pill melayang yang sama dengan Praktikan.
- * Beranda, Praktikum & Peserta (kelas, peserta, jadwal), Sesi & Izin, Peta (+ atur lokasi lab), Profil.
+ * Beranda, Praktikum & Peserta, Sesi & Presensi, Peta, Profil.
  */
 export default function AssistantTabsLayout() {
   return <PillTabs tabs={ASSISTANT_TABS} />;

@@ -31,7 +31,7 @@ export default function MapsUnavailable({ message }: { message: string }) {
           <PillButton
             label="Atur Lokasi Laboratorium"
             variant="outline"
-            onPress={() => router.navigate('/aslab/laboratories' as Href)}
+            onPress={() => router.navigate('/aslab/classes' as Href)}
           />
         ) : null}
       </View>

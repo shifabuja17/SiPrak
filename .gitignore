@@ -50,3 +50,6 @@ example
 # Firebase CLI local files
 .firebase/
 *-debug.log
+
+# Hasil script migrasi (berisi UID pengguna)
+scripts/out/

@@ -28,11 +28,7 @@ import Svg, { Path, Circle as SvgCircle } from 'react-native-svg';
 
 import { FONT } from '@/constants/fonts';
 import { useAuth } from '@/context/AuthContext';
-import {
-  ensureDefaultLaboratories,
-  subscribeLaboratories,
-  type LaboratoryLocation,
-} from '@/features/assistant/services/laboratory-service';
+import { subscribeRooms, toRoomLocation, type RoomLocation } from '@/features/academic/services/catalog-service';
 import { TAB_BAR_SPACE } from '@/features/praktikan/ui/praktikan-ui';
 import { useLabRealtimeActivities } from '@/hooks/use-lab-realtime-activities';
 import { useUserLocationTracking } from '@/hooks/use-user-location-tracking';
@@ -85,7 +81,7 @@ function isValidRadius(radius: unknown): radius is number {
   return typeof radius === 'number' && Number.isFinite(radius) && radius > 0;
 }
 
-function isValidLabLocation(lab: LaboratoryLocation): boolean {
+function isValidLabLocation(lab: RoomLocation): boolean {
   return (
     isValidCoordinate(lab.latitude, lab.longitude) && isValidRadius(lab.radius)
   );
@@ -101,9 +97,9 @@ function LabChipStrip({
   onSelect,
   elevated = false,
 }: {
-  laboratories: LaboratoryLocation[];
+  laboratories: RoomLocation[];
   selectedLabId: string | null;
-  onSelect: (lab: LaboratoryLocation) => void;
+  onSelect: (lab: RoomLocation) => void;
   elevated?: boolean;
 }) {
   return (
@@ -202,7 +198,7 @@ function LabMap() {
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
   const hasAutoFittedRef = useRef(false);
 
-  const [laboratories, setLaboratories] = useState<LaboratoryLocation[]>([]);
+  const [laboratories, setLaboratories] = useState<RoomLocation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -298,18 +294,15 @@ function LabMap() {
     }
 
     let active = true;
-    let seeding = isAslabRole(role);
     setLoading(true);
     setError(null);
 
-    const unsubscribe = subscribeLaboratories(
+    const unsubscribe = subscribeRooms(
       (data) => {
         if (!active) return;
-        setLaboratories(data);
+        setLaboratories(data.map(toRoomLocation));
         setError(null);
-        if (!seeding || data.length > 0) {
-          setLoading(false);
-        }
+        setLoading(false);
       },
       (firebaseError) => {
         if (!active) return;
@@ -318,25 +311,6 @@ function LabMap() {
       },
     );
 
-    if (isAslabRole(role)) {
-      ensureDefaultLaboratories()
-        .then(() => {
-          if (!active) return;
-          seeding = false;
-          setLoading(false);
-        })
-        .catch((seedError: unknown) => {
-          if (!active) return;
-          seeding = false;
-          setLoading(false);
-          setError(
-            seedError instanceof Error
-              ? seedError.message
-              : 'Gagal menginisialisasi data laboratorium.',
-          );
-        });
-    }
-
     return () => {
       active = false;
       unsubscribe();
@@ -344,7 +318,7 @@ function LabMap() {
   }, [authLoading, authStatus, user, role, retryNonce]);
 
   const centerMapOnLaboratories = useCallback(
-    (labs: LaboratoryLocation[], animated: boolean) => {
+    (labs: RoomLocation[], animated: boolean) => {
       if (Platform.OS === 'web' || !mapRef.current || labs.length === 0) {
         return;
       }
@@ -411,7 +385,7 @@ function LabMap() {
     return (shiftPx / height) * visibleLatSpan;
   }
 
-  function handleSelectLab(lab: LaboratoryLocation) {
+  function handleSelectLab(lab: RoomLocation) {
     setSelectedLabId(lab.id);
 
     if (Platform.OS !== 'web' && mapRef.current && mapReady) {
@@ -557,7 +531,7 @@ function LabMap() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Atur lokasi laboratorium"
-          onPress={() => router.navigate('/aslab/laboratories' as Href)}
+          onPress={() => router.navigate('/aslab/classes' as Href)}
           style={({ pressed }) => [styles.fab, pressed && styles.pressed]}
         >
           <SettingsIcon />

@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import {
   ActivityIndicator,
@@ -26,39 +26,21 @@ import { SessionTile } from '@/components/common/session-schedule';
 import AttendanceStats from '@/features/assistant/components/attendance-stats';
 import { NO_EXCUSED, useExcusedBySession } from '@/features/assistant/hooks/use-session-attendance';
 
-import {
-  subscribeSchedulesByLabIds,
-  type PracticumSchedule,
-} from '@/features/assistant/services/schedule-service';
-
 import DateTimeField from '@/components/common/DateTimeField';
 import Dropdown from '@/components/common/Dropdown';
+import type { Jadwal } from '@/features/academic/types';
 import {
-  closeSession,
   createSession,
   deleteSession,
-  openSession,
-  subscribeSessionsByLabIds,
   updateSession,
-  type SessionInput,
-  type SessionRecord,
-} from '@/features/assistant/services/session-service';
-import {
-  combineDateAndTime,
-  defaultSessionTimesFromSchedule,
-  startOfDay,
-  toClockTime,
-} from '@/utils/session-time';
+} from '@/features/academic/services/session-service';
+import { useAssistantSessions } from '@/features/assistant/state/assistant-sessions-context';
+import type { PracticumSession } from '@/features/assistant/types';
+import { notifyScheduleChanged } from '@/features/notifications/services/notification-triggers';
+import { combineDateAndTime, formatSessionTimeRange, startOfDay, toClockTime } from '@/utils/session-time';
 
 import { useTabBottomSpace } from '@/components/common/tab-screen';
 import { FONT } from '@/constants/fonts';
-import { useClassCodes } from '@/features/assistant/hooks/use-class-codes';
-import {
-  subscribeAsprakLabIds,
-  subscribeAsprakLaboratories,
-  type AsprakLaboratory,
-} from '@/features/assistant/services/lab-access-service';
-import { withClassCode } from '@/features/assistant/utils/class-label';
 import { IconButton, IconButtonRow } from '@/components/common/IconButton';
 import { withNotificationNote } from '@/features/notifications/utils/dispatch-message';
 import { isAsprakRole } from '@/types/user';
@@ -69,10 +51,13 @@ import { isAsprakRole } from '@/types/user';
 // ==========================================
 
 interface SessionForm {
-  scheduleId: string;
-  labId: string;
-  /** Modul/materi pertemuan ini (berbeda tiap sesi, tidak disalin dari jadwal). */
+  classId: string;
+  /** Nomor pertemuan (teks agar bisa dikosongkan saat mengetik). */
+  pertemuanKe: string;
+  /** Materi pertemuan ini. */
   moduleTitle: string;
+  /** Ruangan pertemuan ini; bawaan dari kelas. */
+  labId: string;
   sessionNote: string;
   /** Tanggal pertemuan (bagian jam diabaikan). */
   tanggal: Date;
@@ -81,41 +66,27 @@ interface SessionForm {
   jamSelesai: Date;
 }
 
-function timesFromSchedule(scheduleTime: string) {
-  const defaults = defaultSessionTimesFromSchedule(scheduleTime);
-  return {
-    tanggal: defaults.date,
-    jamMulai: combineDateAndTime(defaults.date, defaults.start),
-    jamSelesai: combineDateAndTime(defaults.date, defaults.end),
-  };
+function clockOn(date: Date, hhmm: string): Date {
+  const [hours, minutes] = hhmm.split(':').map(Number);
+  const result = new Date(date);
+  result.setHours(hours, minutes, 0, 0);
+  return result;
+}
+
+/** Tanggal & jam bawaan dari jadwal tetap kelas: hari jadwal terdekat mulai hari ini. */
+function timesFromJadwal(jadwal: Jadwal | null) {
+  const today = startOfDay(new Date());
+  if (!jadwal) {
+    return { tanggal: today, jamMulai: clockOn(today, '07:00'), jamSelesai: clockOn(today, '09:00') };
+  }
+  const target = jadwal.hari % 7;
+  const tanggal = new Date(today);
+  tanggal.setDate(today.getDate() + ((target - today.getDay() + 7) % 7));
+  return { tanggal, jamMulai: clockOn(tanggal, jadwal.jamMulai), jamSelesai: clockOn(tanggal, jadwal.jamSelesai) };
 }
 
 function createEmptyForm(): SessionForm {
-  return {
-    scheduleId: '',
-    labId: '',
-    moduleTitle: '',
-    sessionNote: '',
-    ...timesFromSchedule(''),
-  };
-}
-
-function findMatchingLaboratoryId(
-  locationText: string | undefined,
-  laboratories: AsprakLaboratory[],
-): string {
-  const normalized = locationText?.trim().toLowerCase() ?? '';
-  if (!normalized) return '';
-
-  const exactMatch = laboratories.find(
-    (lab) => lab.name.toLowerCase() === normalized || lab.id === normalized,
-  );
-  if (exactMatch) return exactMatch.id;
-
-  const partialMatch = laboratories.find((lab) =>
-    normalized.includes(lab.name.toLowerCase()),
-  );
-  return partialMatch?.id ?? '';
+  return { classId: '', pertemuanKe: '', moduleTitle: '', labId: '', sessionNote: '', ...timesFromJadwal(null) };
 }
 
 type SessionActionType = 'delete' | 'open' | 'close';
@@ -167,350 +138,109 @@ const MODAL_SWAP_DELAY = 350;
 export default function AssistantSessionsScreen() {
   const bottomSpace = useTabBottomSpace(40);
   const { profile, loading: authLoading } = useAuth();
+  const {
+    classes,
+    classById,
+    roomById,
+    sessionRecords,
+    sessions,
+    loading,
+    error: contextError,
+    className,
+    openSession,
+    closeSession,
+  } = useAssistantSessions();
 
-  // DATA FIRESTORE
-  const [schedules, setSchedules] = useState<PracticumSchedule[]>([]);
-  const [sessions, setSessions] = useState<SessionRecord[]>([]);
-  // UID praktikan dengan izin diterima, dibatasi pada sesi Asprak.
+  const rooms = useMemo(() => [...roomById.values()].sort((a, b) => a.nama.localeCompare(b.nama, 'id')), [roomById]);
   const sessionIds = sessions.map((session) => session.id);
+  const excusedBySession = useExcusedBySession(sessionIds, !authLoading && isAsprakRole(profile?.role));
 
-  const excusedBySession = useExcusedBySession(
-    sessionIds,
-    !authLoading && isAsprakRole(profile?.role),
-  );
-  const [laboratories, setLaboratories] = useState<AsprakLaboratory[]>([]);
-  const [asprakLabIds, setAsprakLabIds] = useState<string[]>([]);
-  const classCodes = useClassCodes(!authLoading, asprakLabIds);
-
-  // LOADING
-  const [loading, setLoading] = useState(true);
-  const [labsLoading, setLabsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [processingAction, setProcessingAction] = useState(false);
 
   // ERROR DAN NOTIFIKASI
-  const [error, setError] = useState('');
-  const [labsError, setLabsError] = useState('');
-  const [labRetryNonce, setLabRetryNonce] = useState(0);
+  const [pageError, setPageError] = useState('');
   const [pageMessage, setPageMessage] = useState('');
   const [modalError, setModalError] = useState('');
   const [actionError, setActionError] = useState('');
+  const error = pageError || contextError;
 
   // MODAL TAMBAH / EDIT
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingLegacyWithoutLab, setEditingLegacyWithoutLab] = useState(false);
-  const [labManuallySelected, setLabManuallySelected] = useState(false);
-
   const [form, setForm] = useState<SessionForm>(createEmptyForm);
 
   // MODAL KONFIRMASI AKSI
   const [actionTarget, setActionTarget] = useState<{
     type: SessionActionType;
-    item: SessionRecord;
+    item: PracticumSession;
   } | null>(null);
 
-  // ==========================================
-  // MENGAMBIL JADWAL DAN SESI REAL-TIME
-  // ==========================================
-
-  useEffect(() => {
-  if (authLoading || labsLoading) {
-    setLoading(true);
-    return;
+  /** Nomor pertemuan berikutnya yang belum dipakai di kelas. */
+  function nextPertemuan(classId: string): number {
+    const used = new Set(sessionRecords.filter((item) => item.classId === classId).map((item) => item.pertemuanKe));
+    let next = 1;
+    while (used.has(next)) next += 1;
+    return next;
   }
 
-  if (!profile || !isAsprakRole(profile.role)) {
-    setSchedules([]);
-    setSessions([]);
-    setLoading(false);
-    setError('Halaman ini hanya dapat diakses oleh Asisten.');
-    return;
-  }
-
-  if (asprakLabIds.length === 0) {
-    setSchedules([]);
-    setSessions([]);
-    setLoading(false);
-    setError(
-      'Akun Asprak belum memiliki keanggotaan laboratorium yang aktif.',
-    );
-    return;
-  }
-
-  setLoading(true);
-  setError('');
-
-  const unsubscribeSchedules = subscribeSchedulesByLabIds(
-    asprakLabIds,
-    (data) => {
-      setSchedules(data);
-    },
-    (firebaseError) => {
-      console.error('Gagal mengambil jadwal:', firebaseError);
-      setError('Gagal mengambil daftar jadwal.');
-      setLoading(false);
-    },
-  );
-
-  // Sementara masih menggunakan listener lama.
-  // Listener sesi akan dibatasi berdasarkan labId pada langkah berikutnya.
-  const unsubscribeSessions = subscribeSessionsByLabIds(
-    asprakLabIds,
-    (data) => {
-      setSessions(data);
-      setLoading(false);
-      setError('');
-    },
-    (firebaseError) => {
-      console.error('Gagal mengambil sesi:', firebaseError);
-      setError('Gagal mengambil daftar sesi.');
-      setLoading(false);
-    },
-  );
-
-  return () => {
-    unsubscribeSchedules();
-    unsubscribeSessions();
-  };
-}, [profile, authLoading, asprakLabIds, labsLoading]);
-
-  // ==========================================
-  // MENGAMBIL LOKASI LABORATORIUM REAL-TIME
-  // ==========================================
-
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (!profile || !isAsprakRole(profile.role)) {
-      setAsprakLabIds([]);
-      setLaboratories([]);
-      setLabsLoading(false);
-      return;
-    }
-
-    let active = true;
-    let unsubscribeLaboratories: (() => void) | undefined;
-
-    setLabsLoading(true);
-    setLabsError('');
-
-    const unsubscribeMemberships = subscribeAsprakLabIds(
-      profile.uid,
-      (labIds) => {
-        if (!active) return;
-
-        setAsprakLabIds(labIds);
-
-        unsubscribeLaboratories?.();
-        unsubscribeLaboratories = undefined;
-
-        if (labIds.length === 0) {
-          setLaboratories([]);
-          setLabsLoading(false);
-          setLabsError(
-            'Akun Asprak belum memiliki keanggotaan laboratorium yang aktif.',
-          );
-          return;
-        }
-
-        setLabsLoading(true);
-        setLabsError('');
-
-        unsubscribeLaboratories = subscribeAsprakLaboratories(
-          labIds,
-          (data) => {
-            if (!active) return;
-
-            setLaboratories(data);
-            setLabsLoading(false);
-            setLabsError('');
-          },
-          (firebaseError) => {
-            if (!active) return;
-
-            console.error(
-              'Gagal mengambil laboratorium Asprak:',
-              firebaseError,
-            );
-
-            setLabsError(firebaseError.message);
-            setLabsLoading(false);
-          },
-        );
-      },
-      (firebaseError) => {
-        if (!active) return;
-
-        console.error(
-          'Gagal mengambil keanggotaan Asprak:',
-          firebaseError,
-        );
-
-        setAsprakLabIds([]);
-        setLaboratories([]);
-        setLabsError(firebaseError.message);
-        setLabsLoading(false);
-      },
-    );
-
-    return () => {
-      active = false;
-      unsubscribeMemberships();
-      unsubscribeLaboratories?.();
+  function formForClass(classId: string, keep?: Partial<SessionForm>): SessionForm {
+    const kelas = classById.get(classId);
+    return {
+      classId,
+      pertemuanKe: String(nextPertemuan(classId)),
+      moduleTitle: '',
+      labId: kelas?.labId ?? '',
+      sessionNote: '',
+      ...timesFromJadwal(kelas?.jadwal ?? null),
+      ...keep,
     };
-  }, [profile, authLoading, labRetryNonce]);
-
-  useEffect(() => {
-    if (
-      !modalVisible ||
-      editingId ||
-      labManuallySelected ||
-      form.labId ||
-      laboratories.length === 0
-    ) {
-      return;
-    }
-
-    const selectedSchedule = schedules.find(
-      (item) => item.id === form.scheduleId,
-    );
-    const matchedLabId = findMatchingLaboratoryId(
-      selectedSchedule?.classRoom,
-      laboratories,
-    );
-
-    setForm((previous) =>
-      previous.labId
-        ? previous
-        : {
-            ...previous,
-            labId: matchedLabId || laboratories[0].id,
-          },
-    );
-  }, [
-    modalVisible,
-    editingId,
-    labManuallySelected,
-    form.labId,
-    form.scheduleId,
-    laboratories,
-    schedules,
-  ]);
+  }
 
   // ==========================================
-  // FORM TAMBAH SESI
+  // FORM TAMBAH / EDIT SESI
   // ==========================================
 
   function openCreateModal() {
     setPageMessage('');
-
-    if (schedules.length === 0) {
-      setError(
-        'Buat jadwal praktikum terlebih dahulu sebelum menambahkan sesi.'
-      );
+    if (classes.length === 0) {
+      setPageError('Kamu belum ditugaskan ke kelas mana pun. Hubungi Aslab.');
       return;
     }
-
-    const firstSchedule = schedules[0];
-    const matchedLabId = findMatchingLaboratoryId(
-      firstSchedule.classRoom,
-      laboratories,
-    );
-
     setEditingId(null);
-    setEditingLegacyWithoutLab(false);
-    setLabManuallySelected(false);
-
-    setForm({
-      scheduleId: firstSchedule.id,
-      labId: matchedLabId || (laboratories[0]?.id ?? ''),
-      moduleTitle: '',
-      sessionNote: '',
-      ...timesFromSchedule(firstSchedule.scheduleTime),
-    });
-
+    setForm(formForClass(classes[0].id));
     setModalError('');
     setModalVisible(true);
   }
 
-  // ==========================================
-  // FORM EDIT SESI
-  // ==========================================
-
-  function openEditModal(item: SessionRecord) {
-    if (item.status !== 'dijadwalkan') {
-      setPageMessage(
-        'Hanya sesi yang belum dibuka yang dapat diedit.'
-      );
+  function openEditModal(item: PracticumSession) {
+    const record = sessionRecords.find((session) => session.id === item.id);
+    if (!record || record.status !== 'dijadwalkan') {
+      setPageMessage('Hanya sesi yang belum dibuka yang dapat diedit.');
       return;
     }
-
-    const scheduleExists = schedules.some(
-      (schedule) => schedule.id === item.scheduleId,
-    );
-
-    if (!scheduleExists) {
-      setPageMessage(
-        'Jadwal yang terhubung dengan sesi ini sudah tidak tersedia.'
-      );
-      return;
-    }
-
-    const hasStoredLab = Boolean(item.labId?.trim());
-    const resolvedLabId = hasStoredLab
-      ? (item.labId as string)
-      : findMatchingLaboratoryId(item.labName ?? item.classRoom, laboratories);
-
-    setEditingId(item.id);
-    setEditingLegacyWithoutLab(!hasStoredLab);
-    setLabManuallySelected(true);
-
-    const linkedSchedule = schedules.find(
-      (schedule) => schedule.id === item.scheduleId,
-    );
-
+    const kelas = classById.get(record.classId);
+    setEditingId(record.id);
     setForm({
-      scheduleId: item.scheduleId,
-      labId: resolvedLabId,
-      moduleTitle: item.moduleTitle || '',
-      sessionNote: item.sessionNote || '',
-      ...(item.waktuMulai && item.waktuSelesai
-        ? {
-            tanggal: startOfDay(item.waktuMulai),
-            jamMulai: item.waktuMulai,
-            jamSelesai: item.waktuSelesai,
-          }
-        : timesFromSchedule(linkedSchedule?.scheduleTime ?? item.scheduleTime)),
+      classId: record.classId,
+      pertemuanKe: String(record.pertemuanKe || ''),
+      moduleTitle: record.materi,
+      labId: record.labId || kelas?.labId || '',
+      sessionNote: record.catatan,
+      ...(record.waktuMulai && record.waktuSelesai
+        ? { tanggal: startOfDay(record.waktuMulai), jamMulai: record.waktuMulai, jamSelesai: record.waktuSelesai }
+        : timesFromJadwal(kelas?.jadwal ?? null)),
     });
-
     setModalError('');
     setModalVisible(true);
   }
-
-  // ==========================================
-  // MENUTUP MODAL
-  // ==========================================
 
   function closeModal() {
     if (saving) return;
-
     setModalVisible(false);
     setEditingId(null);
-    setEditingLegacyWithoutLab(false);
-    setLabManuallySelected(false);
     setForm(createEmptyForm());
     setModalError('');
-  }
-
-  // ==========================================
-  // MENDAPATKAN JADWAL TERPILIH
-  // ==========================================
-
-  function getSelectedSchedule() {
-    return schedules.find(
-      (item) => item.id === form.scheduleId,
-    );
   }
 
   // ==========================================
@@ -522,51 +252,34 @@ export default function AssistantSessionsScreen() {
       setModalError('Identitas Asisten tidak ditemukan.');
       return;
     }
-
-    const selectedSchedule = getSelectedSchedule();
-
-    if (!selectedSchedule) {
-      setModalError('Pilih jadwal praktikum terlebih dahulu.');
+    if (!classById.has(form.classId)) {
+      setModalError('Pilih kelas terlebih dahulu.');
       return;
     }
-
+    const pertemuanKe = Number(form.pertemuanKe);
+    if (!Number.isInteger(pertemuanKe) || pertemuanKe < 1 || pertemuanKe > 99) {
+      setModalError('Nomor pertemuan harus 1–99.');
+      return;
+    }
     if (!form.moduleTitle.trim()) {
-      setModalError('Isi modul atau materi pertemuan ini.');
+      setModalError('Isi materi pertemuan ini.');
       return;
     }
-
-    const selectedLab = laboratories.find((lab) => lab.id === form.labId);
-    if (!selectedLab) {
-      setModalError('Pilih lokasi laboratorium terlebih dahulu.');
+    if (!roomById.has(form.labId)) {
+      setModalError('Pilih ruangan terlebih dahulu.');
       return;
     }
 
     const waktuMulai = combineDateAndTime(form.tanggal, toClockTime(form.jamMulai));
     const waktuSelesai = combineDateAndTime(form.tanggal, toClockTime(form.jamSelesai));
-
     if (!editingId && startOfDay(form.tanggal) < startOfDay(new Date())) {
       setModalError('Tanggal sesi tidak boleh sebelum hari ini.');
       return;
     }
-
     if (waktuSelesai <= waktuMulai) {
       setModalError('Jam selesai harus setelah jam mulai.');
       return;
     }
-
-    const input: SessionInput = {
-      scheduleId: selectedSchedule.id,
-      classId: selectedSchedule.classId,
-      labId: selectedLab.id,
-      labName: selectedLab.name,
-      practicumName: selectedSchedule.practicumName,
-      moduleTitle: form.moduleTitle.trim(),
-      classRoom: selectedLab.name,
-      scheduleTime: selectedSchedule.scheduleTime,
-      waktuMulai,
-      waktuSelesai,
-      sessionNote: form.sessionNote.trim(),
-    };
 
     try {
       setSaving(true);
@@ -574,27 +287,36 @@ export default function AssistantSessionsScreen() {
       setPageMessage('');
 
       if (editingId) {
-        const notifyResult = await updateSession(editingId, input);
+        const { before, after } = await updateSession(editingId, {
+          materi: form.moduleTitle,
+          waktuMulai,
+          waktuSelesai,
+          catatan: form.sessionNote,
+          labId: form.labId,
+        });
+        const changes: string[] = [];
+        if (before.waktuMulai?.getTime() !== after.waktuMulai?.getTime() || before.waktuSelesai?.getTime() !== after.waktuSelesai?.getTime()) {
+          changes.push(`waktu menjadi ${formatSessionTimeRange(waktuMulai, waktuSelesai)}`);
+        }
+        if (before.labId !== after.labId) changes.push(`ruangan menjadi ${roomById.get(after.labId)?.nama ?? after.labId}`);
+        const notifyResult = changes.length
+          ? await notifyScheduleChanged({ classIds: [after.classId], practicumName: className(after.classId), changes, sessionId: after.id })
+          : null;
         setPageMessage(withNotificationNote('Sesi berhasil diperbarui.', notifyResult));
       } else {
-        await createSession(input, profile.uid);
+        await createSession(
+          { classId: form.classId, pertemuanKe, materi: form.moduleTitle, waktuMulai, waktuSelesai, catatan: form.sessionNote, labId: form.labId },
+          profile.uid,
+        );
         setPageMessage('Sesi berhasil ditambahkan.');
       }
 
       setModalVisible(false);
       setEditingId(null);
-      setEditingLegacyWithoutLab(false);
-      setLabManuallySelected(false);
       setForm(createEmptyForm());
-
     } catch (firebaseError) {
       console.error('Gagal menyimpan sesi:', firebaseError);
-
-      setModalError(
-        firebaseError instanceof Error
-          ? firebaseError.message
-          : 'Sesi tidak berhasil disimpan.',
-      );
+      setModalError(firebaseError instanceof Error ? firebaseError.message : 'Sesi tidak berhasil disimpan.');
     } finally {
       setSaving(false);
     }
@@ -604,17 +326,13 @@ export default function AssistantSessionsScreen() {
   // MEMBUKA MODAL KONFIRMASI
   // ==========================================
 
-  function openActionModal(
-    type: SessionActionType,
-    item: SessionRecord,
-  ) {
+  function openActionModal(type: SessionActionType, item: PracticumSession) {
     setActionError('');
     setActionTarget({ type, item });
   }
 
   function closeActionModal() {
     if (processingAction) return;
-
     setActionTarget(null);
     setActionError('');
   }
@@ -625,7 +343,6 @@ export default function AssistantSessionsScreen() {
 
   async function handleSessionAction() {
     if (!actionTarget) return;
-
     const { type, item } = actionTarget;
 
     try {
@@ -637,27 +354,18 @@ export default function AssistantSessionsScreen() {
         await deleteSession(item.id);
         setPageMessage('Sesi berhasil dihapus.');
       }
-
       if (type === 'open') {
         const notifyResult = await openSession(item.id);
         setPageMessage(withNotificationNote('Sesi praktikum berhasil dibuka.', notifyResult));
       }
-
       if (type === 'close') {
         await closeSession(item.id);
         setPageMessage('Sesi praktikum berhasil ditutup.');
       }
-
       setActionTarget(null);
-
     } catch (firebaseError) {
       console.error('Gagal menjalankan aksi sesi:', firebaseError);
-
-      setActionError(
-        firebaseError instanceof Error
-          ? firebaseError.message
-          : 'Terjadi kesalahan saat memproses sesi.',
-      );
+      setActionError(firebaseError instanceof Error ? firebaseError.message : 'Terjadi kesalahan saat memproses sesi.');
     } finally {
       setProcessingAction(false);
     }
@@ -678,7 +386,7 @@ export default function AssistantSessionsScreen() {
     actionTarget?.type === 'delete'
       ? 'Apakah kamu yakin ingin menghapus sesi ini? Tindakan ini tidak dapat dibatalkan.'
       : actionTarget?.type === 'open'
-        ? 'Sesi akan dibuka dan praktikan dapat mulai melakukan presensi.'
+        ? 'Sesi akan dibuka dan praktikan dapat mulai melakukan presensi. Toleransi & denda mata kuliah saat ini akan dikunci untuk sesi ini.'
         : 'Sesi akan ditutup. Praktikan tidak dapat melakukan presensi lagi setelah sesi ditutup.';
 
   const actionButtonText =
@@ -695,17 +403,9 @@ export default function AssistantSessionsScreen() {
   function renderSession({
     item,
   }: {
-    item: SessionRecord;
+    item: PracticumSession;
   }) {
-    const linkedLab = item.labId
-      ? laboratories.find((lab) => lab.id === item.labId)
-      : undefined;
-    const baseLocation = linkedLab?.name || item.labName || item.classRoom || '-';
-    const locationDisplay = linkedLab
-      ? `${baseLocation} (Radius ${linkedLab.radius} m)`
-      : item.labId
-        ? baseLocation
-        : `${baseLocation} (Belum ditautkan ke titik lab)`;
+    const locationDisplay = item.labRadius != null ? `${item.classRoom} (Radius ${item.labRadius} m)` : item.classRoom;
 
     const chip =
       item.status === 'dibuka'
@@ -726,7 +426,6 @@ export default function AssistantSessionsScreen() {
         <SessionTile
           session={{
             ...item,
-            practicumName: withClassCode(item.practicumName, classCodes.get(item.classId)),
             classRoom: locationDisplay,
           }}
           chipLabel={chip.label}
@@ -741,7 +440,7 @@ export default function AssistantSessionsScreen() {
           {/* REKAP KEHADIRAN REAL-TIME */}
           <AttendanceStats
             sessionId={item.id}
-            classId={item.classId}
+            classId={item.classId ?? ''}
             excusedUids={excusedBySession.get(item.id) ?? NO_EXCUSED}
           />
 
@@ -917,8 +616,9 @@ export default function AssistantSessionsScreen() {
                 </Text>
 
                 <Text style={styles.emptyText}>
-                  Tekan Tambah Sesi untuk membuat sesi
-                  praktikum pertama.
+                  {classes.length === 0
+                    ? 'Kamu belum ditugaskan ke kelas mana pun. Hubungi Aslab.'
+                    : 'Tekan Tambah Sesi untuk membuat sesi praktikum pertama.'}
                 </Text>
               </>
             )}
@@ -980,64 +680,54 @@ export default function AssistantSessionsScreen() {
                 ) : null}
               </View>
 
-              {/* PILIH JADWAL */}
+              {/* PILIH KELAS */}
               <Text style={styles.label}>
-                Pilih Jadwal Praktikum
+                Kelas
               </Text>
 
               <Dropdown
-                value={form.scheduleId}
-                options={schedules.map((item) => ({
-                  value: item.id,
-                  label: item.practicumName,
-                  detail: `${item.classRoom} | ${item.scheduleTime}`,
+                value={form.classId}
+                options={classes.map((kelas) => ({
+                  value: kelas.id,
+                  label: className(kelas.id),
+                  detail: `${kelas.kode} | ${roomById.get(kelas.labId)?.nama ?? '-'}`,
                 }))}
-                placeholder="Pilih jadwal praktikum"
-                accessibilityLabel="Pilih jadwal praktikum"
-                disabled={saving}
-                onChange={(scheduleId) => {
-                  const item = schedules.find((schedule) => schedule.id === scheduleId);
-                  if (!item) return;
-
-                  setForm((previous) => {
-                    const matchedLabId =
-                      !editingId && !labManuallySelected
-                        ? findMatchingLaboratoryId(item.classRoom, laboratories) ||
-                          previous.labId ||
-                          (laboratories[0]?.id ?? '')
-                        : previous.labId;
-
-                    // Jam mulai & selesai otomatis dari jadwal (tetap bisa diubah di bawah).
-                    // Sesi baru juga mendapat tanggal pertemuan terdekat sesuai hari jadwal;
-                    // saat edit, tanggal yang sudah dipilih dipertahankan.
-                    const fromSchedule = timesFromSchedule(item.scheduleTime);
-                    const times = editingId
-                      ? {
-                          jamMulai: combineDateAndTime(previous.tanggal, toClockTime(fromSchedule.jamMulai)),
-                          jamSelesai: combineDateAndTime(previous.tanggal, toClockTime(fromSchedule.jamSelesai)),
-                        }
-                      : fromSchedule;
-
-                    return {
-                      ...previous,
-                      scheduleId: item.id,
-                      labId: matchedLabId,
-                      ...times,
-                    };
-                  });
-
+                placeholder="Pilih kelas"
+                accessibilityLabel="Pilih kelas"
+                disabled={saving || Boolean(editingId)}
+                onChange={(classId) => {
+                  setForm((previous) => formForClass(classId, { moduleTitle: previous.moduleTitle, sessionNote: previous.sessionNote }));
                   setModalError('');
                 }}
               />
 
-              {/* MODUL / MATERI PERTEMUAN */}
+              {/* NOMOR PERTEMUAN */}
               <Text style={styles.label}>
-                Modul / Materi
+                Pertemuan Ke-
               </Text>
 
               <TextInput
                 style={[styles.input, styles.inputSingle]}
-                placeholder="Contoh: Modul 3: Regresi Linear"
+                placeholder="1"
+                placeholderTextColor="#8E8E93"
+                keyboardType="number-pad"
+                maxLength={2}
+                value={form.pertemuanKe}
+                onChangeText={(value) => {
+                  setForm((previous) => ({ ...previous, pertemuanKe: value.replace(/[^0-9]/g, '') }));
+                  setModalError('');
+                }}
+                editable={!saving && !editingId}
+              />
+
+              {/* MODUL / MATERI PERTEMUAN */}
+              <Text style={styles.label}>
+                Materi
+              </Text>
+
+              <TextInput
+                style={[styles.input, styles.inputSingle]}
+                placeholder="Contoh: Regresi Linear"
                 placeholderTextColor="#8E8E93"
                 value={form.moduleTitle}
                 onChangeText={(value) => {
@@ -1050,61 +740,26 @@ export default function AssistantSessionsScreen() {
                 editable={!saving}
               />
 
-              {/* PILIH LOKASI LABORATORIUM */}
+              {/* RUANGAN */}
               <Text style={styles.label}>
-                Pilih Lokasi Laboratorium
+                Ruangan
               </Text>
 
-              {editingLegacyWithoutLab ? (
-                <View style={styles.legacyLabNotice}>
-                  <Text style={styles.legacyLabNoticeText}>
-                    Sesi ini belum memiliki referensi titik lab. Pilih salah
-                    satu lokasi laboratorium di bawah sebelum menyimpan.
-                  </Text>
-                </View>
-              ) : null}
-
-              {labsLoading && laboratories.length === 0 ? (
-                <View style={styles.labStateBox}>
-                  <ActivityIndicator size="small" color="#111014" />
-                  <Text style={styles.labStateText}>
-                    Memuat 4 lokasi laboratorium...
-                  </Text>
-                </View>
-              ) : labsError && laboratories.length === 0 ? (
-                <View style={styles.labErrorBox}>
-                  <Text style={styles.labErrorText}>{labsError}</Text>
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.labRetryButton,
-                      pressed && styles.pressed,
-                    ]}
-                    onPress={() => setLabRetryNonce((prev) => prev + 1)}
-                    disabled={saving}
-                  >
-                    <Text style={styles.labRetryButtonText}>
-                      Muat Ulang Lokasi
-                    </Text>
-                  </Pressable>
-                </View>
-              ) : (
-                <Dropdown
-                  value={form.labId}
-                  options={laboratories.map((lab) => ({
-                    value: lab.id,
-                    label: lab.name,
-                    detail: `Radius presensi ${lab.radius} m`,
-                  }))}
-                  placeholder="Pilih lokasi laboratorium"
-                  accessibilityLabel="Pilih lokasi laboratorium"
-                  disabled={saving}
-                  onChange={(labId) => {
-                    setLabManuallySelected(true);
-                    setForm((previous) => ({ ...previous, labId }));
-                    setModalError('');
-                  }}
-                />
-              )}
+              <Dropdown
+                value={form.labId}
+                options={rooms.map((room) => ({
+                  value: room.id,
+                  label: room.nama,
+                  detail: room.id === classById.get(form.classId)?.labId ? `Ruangan kelas · radius ${room.radius} m` : `Radius presensi ${room.radius} m`,
+                }))}
+                placeholder="Pilih ruangan"
+                accessibilityLabel="Pilih ruangan"
+                disabled={saving}
+                onChange={(labId) => {
+                  setForm((previous) => ({ ...previous, labId }));
+                  setModalError('');
+                }}
+              />
 
               {/* TANGGAL & JAM SESI */}
               <Text style={styles.label}>

@@ -3,64 +3,50 @@
  */
 export type FirestoreSessionStatus = 'dijadwalkan' | 'dibuka' | 'ditutup';
 
-/**
- * Kontrak data kelas praktikum dari koleksi `classes/{classId}`.
- * Mendukung variasi penamaan field yang mungkin digunakan oleh modul P2.
- */
+/** Kelas yang diikuti Praktikan (gabungan `classes` + `mataKuliah` + ruangan). */
 export interface PraktikanClass {
   id: string;
+  /** Nama mata kuliah. */
   practicumName?: string;
+  /** Mis. "D1". */
   className?: string;
+  /** "Sistem Operasi E2". */
   name?: string;
+  /** Kode kelas, mis. "SO-E2". */
   code?: string;
+  /** Nama ruangan. */
   classRoom?: string;
-  room?: string;
+  /** Jadwal tetap, mis. "Senin, 13:00 - 15:00 WIB". */
   description?: string;
   createdAt?: Date | null;
 }
 
-/**
- * Kontrak data jadwal praktikum dari koleksi `schedules/{scheduleId}`.
- * Mendukung referensi `classId` serta variasi penamaan field dari modul P2.
- */
-export interface PraktikanSchedule {
-  id: string;
-  classId?: string;
-  practicumName?: string;
-  className?: string;
-  classRoom?: string;
-  room?: string;
-  scheduleTime?: string;
-  dayTime?: string;
-  day?: string;
-  time?: string;
-  createdAt?: Date | null;
-}
-
-/**
- * Kontrak data sesi praktikum dari koleksi `sessions/{sessionId}` untuk modul Praktikan.
- * Field standar UI (`practicumName`, `moduleTitle`, `classRoom`, `scheduleTime`, `sessionNote`)
- * disandingkan dengan referensi relasi dan alias field opsional dari modul P2.
- */
+/** Sesi praktikum siap tampil untuk modul Praktikan. */
 export interface PraktikanSession {
   id: string;
   classId?: string;
-  scheduleId?: string;
-  /** Titik lokasi sesi (`laboratories/{labId}`), dipakai validasi radius presensi. */
+  /** Ruangan sesi (`laboratories/{labId}`), dipakai validasi radius presensi. */
   labId?: string;
+  /** "Sistem Operasi E2". */
   practicumName: string;
   className?: string;
+  /** Kode kelas, mis. "SO-E2". */
+  classCode?: string;
+  /** "Pertemuan 5: Thread". */
   moduleTitle: string;
-  topic?: string;
+  pertemuanKe?: number;
+  materi?: string;
+  /** Nama ruangan. */
   classRoom: string;
-  room?: string;
   /** Teks waktu siap tampil; berisi tanggal lengkap bila sesi punya `waktuMulai`. */
   scheduleTime: string;
-  dayTime?: string;
   waktuMulai?: Date | null;
   waktuSelesai?: Date | null;
   status: FirestoreSessionStatus;
   sessionNote: string;
+  /** Kebijakan keterlambatan yang dibekukan saat sesi dibuka; null sebelum dibuka. */
+  gracePeriodMenit?: number | null;
+  nominalDenda?: number | null;
   createdAt?: Date | null;
   openedAt?: Date | null;
   closedAt?: Date | null;
@@ -81,6 +67,10 @@ export interface SessionAttendanceDoc {
   jarak?: number;
   isLate?: boolean;
   gracePeriodMenit?: number;
+  /** Hasil koreksi Asprak (FR-16); kosong berarti presensi normal (hadir). */
+  status?: 'hadir' | 'tidak_hadir';
+  correctedAt?: Date | null;
+  correctedBy?: string | null;
 }
 
 /**

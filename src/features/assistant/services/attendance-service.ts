@@ -6,6 +6,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 
+import { subscribeClassRoster } from '@/features/academic/services/roster-service';
 import { db } from '@/lib/firebase';
 
 export type CorrectableAttendanceStatus = 'hadir' | 'tidak_hadir';
@@ -131,19 +132,10 @@ export function subscribeSessionAttendance(
     onData(recap);
   }
 
-  const unsubscribeMembers = onSnapshot(
-    collection(db, 'classes', classId, 'members'),
-    (snapshot) => {
-      members = snapshot.docs.map((item) => {
-        const data = item.data();
-
-        return {
-          uid: String(data.uid ?? item.id),
-          nama: String(data.nama ?? 'Tanpa Nama'),
-          nim: data.nim ? String(data.nim) : null,
-        };
-      });
-
+  const unsubscribeMembers = subscribeClassRoster(
+    classId,
+    (roster) => {
+      members = roster.map((item) => ({ uid: item.uid, nama: item.nama, nim: item.nim }));
       emitRecap();
     },
     onError,

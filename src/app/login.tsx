@@ -67,14 +67,14 @@ export default function LoginScreen() {
 
   return (
     <AuthShell
-      title="Selamat Datang di SiPrak"
+      title="Selamat Datang di SiPrak!"
       subtitle="Silakan masuk untuk melanjutkan."
     >
       <AuthField
         label="Email"
         value={email}
         onChangeText={setEmail}
-        placeholder="nama@email.com"
+        placeholder="Masukkan email akun Anda"
         autoCapitalize="none"
         autoComplete="email"
         autoCorrect={false}
@@ -84,13 +84,13 @@ export default function LoginScreen() {
       />
 
       <AuthField
-        label="Password"
+        label="Kata Sandi"
         value={password}
         onChangeText={setPassword}
-        placeholder="Password"
+        placeholder="Masukkan kata sandi akun Anda"
         autoCapitalize="none"
         autoComplete="current-password"
-        secureTextEntry
+        password
         textContentType="password"
         editable={!busy}
         onSubmitEditing={handleLogin}
@@ -99,7 +99,7 @@ export default function LoginScreen() {
 
       <AuthError message={error} />
 
-      <AuthButton title="Masuk" onPress={handleLogin} loading={busy} />
+      <AuthButton title="Masuk" icon="login" onPress={handleLogin} loading={busy} />
 
       <AuthLink
         prompt="Belum punya akun?"
