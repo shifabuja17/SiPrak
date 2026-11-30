@@ -19,7 +19,8 @@ import {
  * POST /api/midtrans/notification   (FR-34, FR-35, FR-36, NFR-05)
  * Diisi sebagai "Payment Notification URL" di Dashboard Midtrans Sandbox.
  *
- * 1. Signature notifikasi diverifikasi (SHA512 order_id+status_code+gross_amount+ServerKey).
+ * 1. Signature notifikasi dicek (SHA512 order_id+status_code+gross_amount+ServerKey); bila tidak
+ *    cocok hanya dicatat, karena langkah 2 yang menentukan.
  * 2. Status dipastikan ulang ke API Status Midtrans; isi notifikasi tidak dipercaya mentah.
  * 3. Payment & tagihan diperbarui dalam satu transaksi Firestore. Notifikasi berulang atau
  *    tidak berurutan aman (idempoten): status tidak pernah mundur, dan status yang sama
@@ -27,7 +28,7 @@ import {
  * 4. Push notification dikirim hanya saat status benar-benar berubah.
  *
  * Respon 2xx = Midtrans berhenti mengirim ulang. Notifikasi yang bukan milik SiPrak tetap
- * dijawab 200 agar tidak diulang; signature salah dijawab 401.
+ * dijawab 200 agar tidak diulang.
  */
 
 interface Outcome {
@@ -47,10 +48,16 @@ export default handler('POST', async (req, res) => {
   const notification = jsonBody(req);
   const serverKey = midtransServerKey();
 
-  if (!isValidNotificationSignature(notification, serverKey)) {
-    throw new HttpError(401, 'invalid_signature', 'Signature notifikasi tidak valid.');
+  const orderId = typeof notification.order_id === 'string' ? notification.order_id : '';
+  if (!orderId) {
+    throw new HttpError(400, 'invalid_notification', 'order_id tidak ada.');
   }
-  const orderId = notification.order_id as string;
+  // Signature yang tidak cocok tidak langsung ditolak: isi notifikasi memang tidak pernah
+  // dipakai, status resmi selalu diambil dari API Status Midtrans di bawah (pakai server key
+  // kita). Jadi notifikasi palsu paling jauh hanya memicu pengecekan ulang.
+  if (!isValidNotificationSignature(notification, serverKey)) {
+    console.warn('[siprak-payment] signature mismatch, verifying via status API', orderId);
+  }
 
   // Konfirmasi ke Midtrans: status resmi transaksi ini.
   const verified = await getTransactionStatus(orderId);

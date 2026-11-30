@@ -32,6 +32,8 @@ export default handler('POST', async (req, res) => {
   const uid = await requireUser(req);
   const body = jsonBody(req);
   const fineId = typeof body.fineId === 'string' ? body.fineId.trim() : '';
+  // renew = Bayar Ulang: selalu buat order baru walau transaksi pending lama masih berlaku.
+  const renew = body.renew === true;
   if (!fineId || fineId.includes('/')) {
     throw new HttpError(400, 'invalid_fine', 'ID tagihan tidak valid.');
   }
@@ -52,7 +54,7 @@ export default handler('POST', async (req, res) => {
   }
 
   // Pakai ulang transaksi pending yang masih berlaku.
-  if (fine.status === 'pending' && fine.lastOrderId) {
+  if (!renew && fine.status === 'pending' && fine.lastOrderId) {
     const previous = await firestore.collection(COLLECTIONS.payments).doc(fine.lastOrderId).get();
     const expiresAt = previous.get('expiresAt') as Timestamp | undefined;
     const snapToken = previous.get('snapToken') as string | undefined;

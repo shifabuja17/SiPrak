@@ -63,12 +63,19 @@ export async function createSnapTransaction(input: SnapTransactionInput): Promis
     }),
   });
 
-  const data = (await response.json().catch(() => null)) as
-    | { token?: string; redirect_url?: string; error_messages?: string[] }
-    | null;
+  const raw = await response.text().catch(() => '');
+  let data: { token?: string; redirect_url?: string; error_messages?: string[] } | null = null;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    data = null;
+  }
 
   if (!response.ok || !data?.token || !data.redirect_url) {
-    console.error('[siprak-payment] snap create failed', response.status, data?.error_messages);
+    console.error('[siprak-payment] snap create failed', {
+      status: response.status,
+      body: raw.slice(0, 400),
+    });
     throw new HttpError(502, 'midtrans_error', 'Gagal membuat transaksi pembayaran. Coba lagi.');
   }
   return { token: data.token, redirectUrl: data.redirect_url };
