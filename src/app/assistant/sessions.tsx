@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import {
   ActivityIndicator,
-  FlatList,
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -13,21 +13,39 @@ import {
   Text,
   TextInput,
   View,
+  type LayoutChangeEvent,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Svg, { Path } from 'react-native-svg';
 
-import AssistantHeader from '@/components/common/AssistantHeader';
+import { useTabBarOverlap } from '@/components/app-tabs';
+import { FigmaIcon } from '@/components/common/FigmaIcon';
+import { BORDER_COLOR, CARD_BG, PAGE_BG } from '@/constants/colors';
+import {
+  ActionSquare,
+  ASPRAK_COLORS as C,
+  ASPRAK_H_PADDING,
+  EmptyNote,
+  MetaItem,
+  PagedList,
+  StatusChip,
+  type ChipTone,
+} from '@/features/assistant/components/asprak-ui';
+import { dayLabel } from '@/features/praktikan/components/attendance-history';
+import DatePickerSheet from '@/features/praktikan/components/date-picker-sheet';
+import FilterDropdown, { FilterChip, type FilterOption } from '@/features/praktikan/components/filter-dropdown';
+import HistoryHeader from '@/features/praktikan/components/history-header';
+import { BookIcon } from '@/features/praktikan/components/praktikan-home-icons';
 
 import { useAuth } from '@/context/AuthContext';
 
-import { SessionTile } from '@/components/common/session-schedule';
-import AttendanceStats from '@/features/assistant/components/attendance-stats';
-import { NO_EXCUSED, useExcusedBySession } from '@/features/assistant/hooks/use-session-attendance';
+import { wibDayKey } from '@/components/common/session-schedule';
 
 import DateTimeField from '@/components/common/DateTimeField';
 import Dropdown from '@/components/common/Dropdown';
+import { courseKeyFromCode } from '@/features/academic/mappers';
+import { sessionOpenBlockReason } from '@/features/academic/session-timing';
 import type { Jadwal } from '@/features/academic/types';
 import {
   createSession,
@@ -37,11 +55,18 @@ import {
 import { useAssistantSessions } from '@/features/assistant/state/assistant-sessions-context';
 import type { PracticumSession } from '@/features/assistant/types';
 import { notifyScheduleChanged } from '@/features/notifications/services/notification-triggers';
-import { combineDateAndTime, formatSessionTimeRange, startOfDay, toClockTime } from '@/utils/session-time';
+import {
+  combineDateAndTime,
+  formatClock,
+  formatSessionDate,
+  formatSessionTimeRange,
+  startOfDay,
+  toClockTime,
+} from '@/utils/session-time';
 
-import { useTabBottomSpace } from '@/components/common/tab-screen';
+import { sheetStyles as S } from '@/components/common/sheet-styles';
+import { useInTab } from '@/components/common/tab-screen';
 import { FONT } from '@/constants/fonts';
-import { IconButton, IconButtonRow } from '@/components/common/IconButton';
 import { withNotificationNote } from '@/features/notifications/utils/dispatch-message';
 import { isAsprakRole } from '@/types/user';
 
@@ -120,11 +145,40 @@ function SessionIcon({
   );
 }
 
-function TrashIcon() {
+
+const ALL = 'all';
+/** Jarak tombol halaman ke navbar melayang. */
+const NAVBAR_GAP = 40;
+
+const STATUS_OPTIONS: FilterOption[] = [
+  { value: ALL, label: 'Semua Status' },
+  { value: 'dibuka', label: 'Berlangsung' },
+  { value: 'dijadwalkan', label: 'Belum Dibuka' },
+  { value: 'ditutup', label: 'Selesai' },
+];
+
+const STATUS_RANK: Record<PracticumSession['status'], number> = { dibuka: 0, dijadwalkan: 1, ditutup: 2 };
+
+/**
+ * Urutan bawaan: sesi berlangsung dulu, lalu yang belum dibuka dari yang paling dekat,
+ * lalu yang selesai dari yang paling baru.
+ */
+function compareSessions(a: PracticumSession, b: PracticumSession): number {
+  const rank = STATUS_RANK[a.status] - STATUS_RANK[b.status];
+  if (rank !== 0) return rank;
+  const timeA = a.waktuMulai?.getTime() ?? Number.MAX_SAFE_INTEGER;
+  const timeB = b.waktuMulai?.getTime() ?? Number.MAX_SAFE_INTEGER;
+  return a.status === 'ditutup' ? timeB - timeA : timeA - timeB;
+}
+
+/** Label isian form sesi: tanda * merah untuk wajib, "(Opsional)" abu-abu. */
+function FieldLabel({ label, required = false, optional = false }: { label: string; required?: boolean; optional?: boolean }) {
   return (
-    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-      <Path d="M4 7H20M9 7V4.5H15V7M6.5 7L7.5 20H16.5L17.5 7M10 11V16M14 11V16" stroke="#E00000" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
+    <Text style={S.label}>
+      {label}
+      {required ? <Text style={S.required}> *</Text> : null}
+      {optional ? <Text style={ui.optional}> (Opsional)</Text> : null}
+    </Text>
   );
 }
 
@@ -135,8 +189,16 @@ const MODAL_SWAP_DELAY = 350;
 // HALAMAN MANAJEMEN SESI
 // ==========================================
 
+/**
+ * Sesi & Presensi Asprak (Figma "SESI & PRESENSI"): sesi semua kelas yang diampu dengan
+ * filter status / kelas / tanggal. Kartu sesi belum dibuka bisa diketuk untuk diedit;
+ * tombol orang membuka Detail Sesi (QR, kehadiran, izin), tombol putar/stop membuka atau
+ * menutup sesi. Sesi baru dibuat lewat tombol Tambah Sesi di bawah filter.
+ */
 export default function AssistantSessionsScreen() {
-  const bottomSpace = useTabBottomSpace(40);
+  const inTab = useInTab();
+  const insets = useSafeAreaInsets();
+  const tabBarOverlap = useTabBarOverlap();
   const { profile, loading: authLoading } = useAuth();
   const {
     classes,
@@ -152,8 +214,10 @@ export default function AssistantSessionsScreen() {
   } = useAssistantSessions();
 
   const rooms = useMemo(() => [...roomById.values()].sort((a, b) => a.nama.localeCompare(b.nama, 'id')), [roomById]);
-  const sessionIds = sessions.map((session) => session.id);
-  const excusedBySession = useExcusedBySession(sessionIds, !authLoading && isAsprakRole(profile?.role));
+  const [statusFilter, setStatusFilter] = useState(ALL);
+  const [classFilter, setClassFilter] = useState(ALL);
+  const [dayFilter, setDayFilter] = useState(ALL);
+  const [datePickerVisible, setDatePickerVisible] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [processingAction, setProcessingAction] = useState(false);
@@ -327,6 +391,12 @@ export default function AssistantSessionsScreen() {
   // ==========================================
 
   function openActionModal(type: SessionActionType, item: PracticumSession) {
+    // Sesi hanya bisa dibuka di dalam jam sesinya.
+    const blocked = type === 'open' ? sessionOpenBlockReason(item) : null;
+    if (blocked) {
+      Alert.alert('Sesi Belum Bisa Dibuka', blocked);
+      return;
+    }
     setActionError('');
     setActionTarget({ type, item });
   }
@@ -382,13 +452,6 @@ export default function AssistantSessionsScreen() {
         ? 'Buka Sesi Praktikum?'
         : 'Tutup Sesi Praktikum?';
 
-  const actionDescription =
-    actionTarget?.type === 'delete'
-      ? 'Apakah kamu yakin ingin menghapus sesi ini? Tindakan ini tidak dapat dibatalkan.'
-      : actionTarget?.type === 'open'
-        ? 'Sesi akan dibuka dan praktikan dapat mulai melakukan presensi. Toleransi & denda mata kuliah saat ini akan dikunci untuk sesi ini.'
-        : 'Sesi akan ditutup. Praktikan tidak dapat melakukan presensi lagi setelah sesi ditutup.';
-
   const actionButtonText =
     actionTarget?.type === 'delete'
       ? 'Hapus'
@@ -396,85 +459,54 @@ export default function AssistantSessionsScreen() {
         ? 'Buka Sesi'
         : 'Tutup Sesi';
 
+
   // ==========================================
-  // KARTU SESI
+  // FILTER & URUTAN DAFTAR
   // ==========================================
 
-  function renderSession({
-    item,
-  }: {
-    item: PracticumSession;
-  }) {
-    const locationDisplay = item.labRadius != null ? `${item.classRoom} (Radius ${item.labRadius} m)` : item.classRoom;
+  /** Kunci mata kuliah ("PPK") dari kelas sebuah sesi. */
+  const courseOf = useCallback(
+    (classId: string | undefined) => {
+      const kode = classId ? classById.get(classId)?.kode : undefined;
+      return courseKeyFromCode(kode) ?? kode ?? '';
+    },
+    [classById],
+  );
 
-    const chip =
-      item.status === 'dibuka'
-        ? { label: 'Berlangsung', live: true }
-        : item.status === 'ditutup'
-          ? { label: 'Selesai', live: false }
-          : { label: 'Belum dibuka', live: false };
-
-    // Rekap kehadiran & pengajuan izin sesi ini; tersedia di semua status sesi.
-    const openCheckAttendance = () =>
-      router.push({
-        pathname: '/assistant/session/[sessionId]',
-        params: { sessionId: item.id },
-      });
-
-    return (
-      <View style={styles.sessionItem}>
-        <SessionTile
-          session={{
-            ...item,
-            classRoom: locationDisplay,
-          }}
-          chipLabel={chip.label}
-          live={chip.live}
-          showDate
-          chipInCorner
-        >
-          {item.sessionNote ? (
-            <Text style={styles.tileNote}>Catatan: {item.sessionNote}</Text>
-          ) : null}
-
-          {/* REKAP KEHADIRAN REAL-TIME */}
-          <AttendanceStats
-            sessionId={item.id}
-            classId={item.classId ?? ''}
-            excusedUids={excusedBySession.get(item.id) ?? NO_EXCUSED}
-          />
-
-          {/* TOMBOL AKSI: pojok kanan bawah kartu */}
-          <IconButtonRow>
-            {item.status === 'dijadwalkan' ? (
-              <>
-                <IconButton icon="edit" label="Edit sesi" onPress={() => openEditModal(item)} />
-              </>
-            ) : null}
-
-            <IconButton icon="attendance" label="Cek presensi" onPress={openCheckAttendance} />
-
-            {item.status === 'dijadwalkan' ? (
-              <IconButton
-                icon="play"
-                label="Buka sesi"
-                tone="accent"
-                onPress={() => openActionModal('open', item)}
-              />
-            ) : null}
-
-            {item.status === 'dibuka' ? (
-              <IconButton
-                icon="stop"
-                label="Tutup sesi"
-                tone="danger"
-                onPress={() => openActionModal('close', item)}
-              />
-            ) : null}
-          </IconButtonRow>
-        </SessionTile>
-      </View>
+  const filtered = useMemo(() => {
+    const list = sessions.filter(
+      (item) =>
+        (statusFilter === ALL || item.status === statusFilter) &&
+        (classFilter === ALL || courseOf(item.classId) === classFilter) &&
+        (dayFilter === ALL || (item.waktuMulai ? wibDayKey(item.waktuMulai) === dayFilter : false)),
     );
+    return list.sort(compareSessions);
+  }, [sessions, statusFilter, classFilter, dayFilter, courseOf]);
+
+  // Tanggal yang punya sesi (mengikuti filter kelas & status) diberi titik di kalender.
+  const markedDays = useMemo(() => {
+    const days = new Set<string>();
+    for (const item of sessions) {
+      if (!item.waktuMulai) continue;
+      if (statusFilter !== ALL && item.status !== statusFilter) continue;
+      if (classFilter !== ALL && courseOf(item.classId) !== classFilter) continue;
+      days.add(wibDayKey(item.waktuMulai));
+    }
+    return days;
+  }, [sessions, statusFilter, classFilter, courseOf]);
+
+  // Filter per mata kuliah ("PPK"), bukan per kelas ("PPK-D1").
+  const classOptions = useMemo<FilterOption[]>(() => {
+    const keys = [...new Set(classes.map((kelas) => courseKeyFromCode(kelas.kode) ?? kelas.kode))].sort((a, b) =>
+      a.localeCompare(b, 'id'),
+    );
+    return [{ value: ALL, label: 'Semua Kelas' }, ...keys.map((key) => ({ value: key, label: key }))];
+  }, [classes]);
+
+  const isFiltered = statusFilter !== ALL || classFilter !== ALL || dayFilter !== ALL;
+
+  function openDetail(item: PracticumSession) {
+    router.push({ pathname: '/assistant/session/[sessionId]', params: { sessionId: item.id } });
   }
 
   const isLoading = authLoading || loading;
@@ -483,29 +515,12 @@ export default function AssistantSessionsScreen() {
   // PEMERIKSAAN AKSES
   // ==========================================
 
-  if (authLoading) {
+  if (!authLoading && (!profile || !isAsprakRole(profile.role))) {
     return (
-      <SafeAreaView style={styles.centered} edges={['top']}>
-        <ActivityIndicator size="large" color="#111014" />
-
-        <Text style={styles.mutedText}>
-          Memeriksa akun...
-        </Text>
-      </SafeAreaView>
-    );
-  }
-
-  if (!profile || !isAsprakRole(profile.role)) {
-    return (
-      <SafeAreaView style={styles.centered} edges={['top']}>
-        <Text style={styles.emptyTitle}>
-          Akses Ditolak
-        </Text>
-
-        <Text style={styles.mutedText}>
-          Halaman ini hanya dapat diakses oleh Asisten.
-        </Text>
-      </SafeAreaView>
+      <View style={[ui.page, ui.centered]}>
+        <Text style={styles.emptyTitle}>Akses Ditolak</Text>
+        <Text style={styles.mutedText}>Halaman ini hanya dapat diakses oleh Asisten.</Text>
+      </View>
     );
   }
 
@@ -514,159 +529,137 @@ export default function AssistantSessionsScreen() {
   // ==========================================
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
+    <View style={ui.page}>
       <StatusBar barStyle="dark-content" />
+      <HistoryHeader
+        title="Sesi & Presensi"
+        art="rectangles"
+        onBack={inTab ? undefined : () => router.back()}
+      />
 
-      <FlatList
-        data={sessions}
-        keyExtractor={(item) => item.id}
-        renderItem={renderSession}
-        contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
-        showsVerticalScrollIndicator={false}
-        ItemSeparatorComponent={() => (
-          <View style={styles.separator} />
-        )}
+      <View style={ui.filters}>
+        <FilterDropdown
+          accessibilityLabel="Filter status sesi"
+          icon={<FigmaIcon name="info" size={14} color={C.accent} />}
+          label={statusFilter === ALL ? 'Status' : (STATUS_OPTIONS.find((option) => option.value === statusFilter)?.label ?? 'Status')}
+          options={STATUS_OPTIONS}
+          value={statusFilter}
+          onChange={setStatusFilter}
+        />
+        <FilterDropdown
+          accessibilityLabel="Filter kelas"
+          icon={<BookIcon size={14} color={C.accent} />}
+          label={classFilter === ALL ? 'Kelas' : classFilter}
+          options={classOptions}
+          value={classFilter}
+          onChange={setClassFilter}
+        />
+        <FilterChip
+          accessibilityLabel="Filter tanggal"
+          icon={<FigmaIcon name="calendar" size={14} color={C.accent} />}
+          label={dayFilter === ALL ? 'Tanggal' : dayLabel(dayFilter)}
+          active={datePickerVisible}
+          onPress={() => setDatePickerVisible(true)}
+        />
+      </View>
 
-        // HEADER HALAMAN
-        ListHeaderComponent={
-          <View>
-            <AssistantHeader />
+      <View style={ui.addRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Tambah sesi"
+          onPress={openCreateModal}
+          style={({ pressed }) => [ui.addButton, pressed && ui.cardPressed]}
+        >
+          <SessionIcon name="plus" size={14} color="#FFFFFF" />
+          <Text style={ui.addButtonText}>Tambah Sesi</Text>
+        </Pressable>
+      </View>
 
-            <View style={styles.pageContent}>
-
-              {/* JUDUL HALAMAN */}
-              <View style={styles.header}>
-                <Text style={styles.title}>
-                  Sesi & Presensi
-                </Text>
-
-                <Text style={styles.subtitle}>
-                  Buat dan kelola sesi beserta presensi praktikan.
-                </Text>
-              </View>
-
-              {/* PESAN BERHASIL */}
-              {pageMessage ? (
-                <View style={styles.successBox}>
-                  <Text style={styles.successText}>
-                    {pageMessage}
-                  </Text>
-                </View>
-              ) : null}
-
-              {/* PESAN ERROR */}
-              {error ? (
-                <View style={styles.errorBox}>
-                  <Text style={styles.errorText}>
-                    {error}
-                  </Text>
-                </View>
-              ) : null}
-
-              {/* HEADER DAFTAR SESI */}
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>
-                  Daftar Sesi
-                </Text>
-
-                {/* TOMBOL TAMBAH SESI */}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Tambah sesi"
-                  style={({ pressed }) => [
-                    styles.addButton,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={openCreateModal}
-                >
-                  <SessionIcon name="plus" size={16} color="#FFFFFF" />
-                  <Text style={styles.addButtonText}>Tambah Sesi</Text>
-                </Pressable>
-              </View>
+      {pageMessage || error ? (
+        <View style={ui.banners}>
+          {pageMessage ? (
+            <View style={styles.successBox}>
+              <Text style={styles.successText}>{pageMessage}</Text>
             </View>
-          </View>
-        }
+          ) : null}
+          {error ? (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
-        // KONDISI KOSONG
-        ListEmptyComponent={
-          <View style={styles.emptyCard}>
-            {isLoading ? (
-              <>
-                <ActivityIndicator
-                  size="large"
-                  color="#111014"
-                />
-
-                <Text style={styles.mutedText}>
-                  Memuat data sesi...
-                </Text>
-              </>
-            ) : (
-              <>
-                <View style={styles.emptyIcon}>
-                  <SessionIcon
-                    name="plus"
-                    size={25}
-                    color="#111014"
-                  />
-                </View>
-
-                <Text style={styles.emptyTitle}>
-                  Belum Ada Sesi
-                </Text>
-
-                <Text style={styles.emptyText}>
-                  {classes.length === 0
-                    ? 'Kamu belum ditugaskan ke kelas mana pun. Hubungi Aslab.'
-                    : 'Tekan Tambah Sesi untuk membuat sesi praktikum pertama.'}
-                </Text>
-              </>
+      {/* Isi berhenti di atas navbar melayang; halaman tidak digulir. */}
+      <View style={[ui.body, { paddingBottom: (inTab ? tabBarOverlap : insets.bottom) + NAVBAR_GAP }]}>
+        {isLoading ? (
+          <EmptyNote text="Memuat data sesi..." />
+        ) : (
+          <PagedList
+            items={filtered}
+            keyOf={(item) => item.id}
+            estimatedHeight={92}
+            min={2}
+            resetKey={`${statusFilter}|${classFilter}|${dayFilter}`}
+            empty={
+              isFiltered
+                ? 'Tidak ada sesi yang cocok dengan filter'
+                : classes.length === 0
+                  ? 'Kamu belum ditugaskan ke kelas mana pun. Hubungi Aslab.'
+                  : 'Belum ada sesi. Tekan Tambah Sesi untuk membuat sesi pertama.'
+            }
+            renderItem={(item, onLayout) => (
+              <SessionCard
+                item={item}
+                onLayout={onLayout}
+                onEdit={() => openEditModal(item)}
+                onCheck={() => openDetail(item)}
+                onOpen={() => openActionModal('open', item)}
+                onClose={() => openActionModal('close', item)}
+              />
             )}
-          </View>
-        }
+          />
+        )}
+      </View>
+
+      <DatePickerSheet
+        visible={datePickerVisible}
+        value={dayFilter === ALL ? null : dayFilter}
+        todayKey={wibDayKey(new Date())}
+        markedDays={markedDays}
+        onClose={() => setDatePickerVisible(false)}
+        onSelect={(dayKey) => {
+          setDayFilter(dayKey ?? ALL);
+          setDatePickerVisible(false);
+        }}
       />
 
       {/* =====================================
           MODAL TAMBAH / EDIT SESI
       ===================================== */}
 
-      <Modal
-        visible={modalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={closeModal}
-        statusBarTranslucent
-      >
-        <KeyboardAvoidingView
-          style={styles.modalOverlay}
-          behavior="padding"
-        >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={closeModal}
-            disabled={saving}
-          />
+      <Modal visible={modalVisible} transparent animationType="slide" onRequestClose={closeModal} statusBarTranslucent>
+        <KeyboardAvoidingView style={S.backdrop} behavior="padding">
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeModal} disabled={saving} />
 
-          <View style={styles.modalContainer}>
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              <View style={styles.modalHandle} />
+          <View style={[S.sheet, ui.formSheet, { paddingBottom: insets.bottom + 22 }]}>
+            <View style={S.handle} />
 
-              <View style={[styles.modalHeader, styles.modalHeaderRow]}>
-                <Text style={styles.modalTitle}>
-                  {editingId ? 'Edit Sesi' : 'Tambah Sesi'}
-                </Text>
+            <View style={ui.sheetHeader}>
+              <Text style={[S.title, ui.sheetTitle]} accessibilityRole="header">
+                {editingId ? 'Edit Sesi' : 'Tambah Sesi'}
+              </Text>
 
-                {/* HAPUS SESI (hanya saat edit) */}
-                {editingId ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Hapus sesi"
-                    hitSlop={6}
+              {/* HAPUS SESI (hanya saat edit) */}
+              {editingId ? (
+                <View style={ui.sheetHeaderSide}>
+                  <ActionSquare
+                    icon="deleteBold"
+                    label="Hapus sesi"
+                    color={C.red}
+                    size={34}
+                    round
                     disabled={saving}
-                    style={({ pressed }) => [styles.modalDeleteButton, pressed && styles.pressed]}
                     onPress={() => {
                       const target = sessions.find((session) => session.id === editingId);
                       closeModal();
@@ -674,23 +667,23 @@ export default function AssistantSessionsScreen() {
                         setTimeout(() => openActionModal('delete', target), MODAL_SWAP_DELAY);
                       }
                     }}
-                  >
-                    <TrashIcon />
-                  </Pressable>
-                ) : null}
-              </View>
+                  />
+                </View>
+              ) : null}
+            </View>
 
-              {/* PILIH KELAS */}
-              <Text style={styles.label}>
-                Kelas
-              </Text>
-
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={ui.formContent}
+            >
+              <FieldLabel label="Kelas" required />
               <Dropdown
                 value={form.classId}
                 options={classes.map((kelas) => ({
                   value: kelas.id,
                   label: className(kelas.id),
-                  detail: `${kelas.kode} | ${roomById.get(kelas.labId)?.nama ?? '-'}`,
+                  detail: `${kelas.kode} · ${roomById.get(kelas.labId)?.nama ?? '-'}`,
                 }))}
                 placeholder="Pilih kelas"
                 accessibilityLabel="Pilih kelas"
@@ -701,15 +694,11 @@ export default function AssistantSessionsScreen() {
                 }}
               />
 
-              {/* NOMOR PERTEMUAN */}
-              <Text style={styles.label}>
-                Pertemuan Ke-
-              </Text>
-
+              <FieldLabel label="Pertemuan Ke-" required />
               <TextInput
-                style={[styles.input, styles.inputSingle]}
+                style={ui.input}
                 placeholder="1"
-                placeholderTextColor="#8E8E93"
+                placeholderTextColor={C.muted}
                 keyboardType="number-pad"
                 maxLength={2}
                 value={form.pertemuanKe}
@@ -720,37 +709,26 @@ export default function AssistantSessionsScreen() {
                 editable={!saving && !editingId}
               />
 
-              {/* MODUL / MATERI PERTEMUAN */}
-              <Text style={styles.label}>
-                Materi
-              </Text>
-
+              <FieldLabel label="Materi" required />
               <TextInput
-                style={[styles.input, styles.inputSingle]}
+                style={ui.input}
                 placeholder="Contoh: Regresi Linear"
-                placeholderTextColor="#8E8E93"
+                placeholderTextColor={C.muted}
                 value={form.moduleTitle}
                 onChangeText={(value) => {
-                  setForm((previous) => ({
-                    ...previous,
-                    moduleTitle: value,
-                  }));
+                  setForm((previous) => ({ ...previous, moduleTitle: value }));
                   setModalError('');
                 }}
                 editable={!saving}
               />
 
-              {/* RUANGAN */}
-              <Text style={styles.label}>
-                Ruangan
-              </Text>
-
+              <FieldLabel label="Ruangan" required />
               <Dropdown
                 value={form.labId}
                 options={rooms.map((room) => ({
                   value: room.id,
                   label: room.nama,
-                  detail: room.id === classById.get(form.classId)?.labId ? `Ruangan kelas · radius ${room.radius} m` : `Radius presensi ${room.radius} m`,
+                  detail: `Radius ${room.radius} m`,
                 }))}
                 placeholder="Pilih ruangan"
                 accessibilityLabel="Pilih ruangan"
@@ -761,11 +739,7 @@ export default function AssistantSessionsScreen() {
                 }}
               />
 
-              {/* TANGGAL & JAM SESI */}
-              <Text style={styles.label}>
-                Tanggal Pertemuan
-              </Text>
-
+              <FieldLabel label="Tanggal" required />
               <DateTimeField
                 mode="date"
                 value={form.tanggal}
@@ -773,75 +747,48 @@ export default function AssistantSessionsScreen() {
                 disabled={saving}
                 accessibilityLabel="Tanggal pertemuan"
                 onChange={(value) => {
-                  setForm((previous) => ({
-                    ...previous,
-                    tanggal: startOfDay(value),
-                  }));
+                  setForm((previous) => ({ ...previous, tanggal: startOfDay(value) }));
                   setModalError('');
                 }}
               />
 
-              <View style={styles.timeRow}>
-                <View style={styles.timeColumn}>
-                  <Text style={styles.label}>
-                    Jam Mulai
-                  </Text>
-
+              <View style={ui.timeRow}>
+                <View style={ui.timeColumn}>
+                  <FieldLabel label="Jam Mulai" required />
                   <DateTimeField
                     mode="time"
                     value={form.jamMulai}
                     disabled={saving}
                     accessibilityLabel="Jam mulai"
                     onChange={(value) => {
-                      setForm((previous) => ({
-                        ...previous,
-                        jamMulai: value,
-                      }));
+                      setForm((previous) => ({ ...previous, jamMulai: value }));
                       setModalError('');
                     }}
                   />
                 </View>
-
-                <View style={styles.timeColumn}>
-                  <Text style={styles.label}>
-                    Jam Selesai
-                  </Text>
-
+                <View style={ui.timeColumn}>
+                  <FieldLabel label="Jam Selesai" required />
                   <DateTimeField
                     mode="time"
                     value={form.jamSelesai}
                     disabled={saving}
                     accessibilityLabel="Jam selesai"
                     onChange={(value) => {
-                      setForm((previous) => ({
-                        ...previous,
-                        jamSelesai: value,
-                      }));
+                      setForm((previous) => ({ ...previous, jamSelesai: value }));
                       setModalError('');
                     }}
                   />
                 </View>
               </View>
 
-              {/* CATATAN SESI */}
-              <Text style={styles.label}>
-                Catatan Sesi
-                <Text style={styles.optionalLabel}>
-                  {' '}(Opsional)
-                </Text>
-              </Text>
-
+              <FieldLabel label="Catatan" optional />
               <TextInput
-                style={styles.input}
+                style={[ui.input, ui.inputMultiline]}
                 placeholder="Contoh: Praktikan wajib membawa laptop."
-                placeholderTextColor="#8E8E93"
+                placeholderTextColor={C.muted}
                 value={form.sessionNote}
                 onChangeText={(value) => {
-                  setForm((previous) => ({
-                    ...previous,
-                    sessionNote: value,
-                  }));
-
+                  setForm((previous) => ({ ...previous, sessionNote: value }));
                   setModalError('');
                 }}
                 multiline
@@ -849,45 +796,36 @@ export default function AssistantSessionsScreen() {
                 textAlignVertical="top"
                 editable={!saving}
               />
-
-              {/* ERROR FORM */}
-              {modalError ? (
-                <Text style={styles.modalError}>
-                  {modalError}
-                </Text>
-              ) : null}
-
-              {/* TOMBOL */}
-              <View style={styles.modalActions}>
-                <Pressable
-                  style={styles.cancelButton}
-                  onPress={closeModal}
-                  disabled={saving}
-                >
-                  <Text style={styles.cancelButtonText}>
-                    Batal
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  style={[
-                    styles.saveButton,
-                    saving && styles.disabledButton,
-                  ]}
-                  onPress={handleSave}
-                  disabled={saving}
-                >
-                  {saving ? (
-                    <ActivityIndicator color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.saveButtonText}>
-                      {editingId ? 'Simpan Perubahan' : 'Simpan Sesi'}
-                    </Text>
-                  )}
-                </Pressable>
-              </View>
-
             </ScrollView>
+
+            {modalError ? (
+              <View style={S.errorBox}>
+                <Text style={S.error}>{modalError}</Text>
+              </View>
+            ) : null}
+
+            <View style={S.actions}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={saving}
+                onPress={closeModal}
+                style={({ pressed }) => [S.button, S.cancel, pressed && S.pressed]}
+              >
+                <Text style={S.cancelText}>Batal</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={saving}
+                onPress={handleSave}
+                style={({ pressed }) => [S.button, S.confirm, saving && S.disabled, pressed && S.pressed]}
+              >
+                {saving ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={S.confirmText}>{editingId ? 'Simpan' : 'Simpan Sesi'}</Text>
+                )}
+              </Pressable>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -896,90 +834,68 @@ export default function AssistantSessionsScreen() {
           MODAL KONFIRMASI AKSI SESI
       ===================================== */}
 
-      <Modal
-        visible={actionTarget !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={closeActionModal}
-        statusBarTranslucent
-      >
-        <View style={styles.confirmBackdrop}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={closeActionModal}
-            disabled={processingAction}
-          />
+      <Modal visible={actionTarget !== null} transparent animationType="slide" onRequestClose={closeActionModal} statusBarTranslucent>
+        <View style={S.backdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeActionModal} disabled={processingAction} />
 
-          <View style={styles.confirmCard}>
-
-            {/* JUDUL */}
-            <Text style={styles.confirmTitle}>
+          <View style={[S.sheet, { paddingBottom: insets.bottom + 22 }]}>
+            <View style={S.handle} />
+            <Text style={S.title} accessibilityRole="header">
               {actionTitle}
             </Text>
 
-            {/* DESKRIPSI */}
-            <Text style={styles.confirmDescription}>
-              {actionDescription}
-            </Text>
-
-            {/* INFORMASI SESI */}
             {actionTarget ? (
-              <View style={styles.confirmInfo}>
-                <Text style={styles.confirmInfoName}>
+              <View style={S.card}>
+                <Text style={S.cardTitle} numberOfLines={1}>
                   {actionTarget.item.practicumName}
                 </Text>
-
-                <Text style={styles.confirmInfoDetail}>
+                <Text style={S.cardText} numberOfLines={1}>
                   {actionTarget.item.moduleTitle}
                 </Text>
-
-                <Text style={styles.confirmInfoDetail}>
+                <Text style={S.cardText} numberOfLines={1}>
                   {actionTarget.item.scheduleTime}
                 </Text>
               </View>
             ) : null}
 
-            {/* ERROR AKSI */}
             {actionError ? (
-              <Text style={styles.modalError}>
-                {actionError}
-              </Text>
+              <View style={S.errorBox}>
+                <Text style={S.error}>{actionError}</Text>
+              </View>
             ) : null}
 
-            {/* TOMBOL */}
-            <View style={styles.confirmActions}>
+            <View style={S.actions}>
               <Pressable
-                style={styles.cancelConfirmButton}
+                accessibilityRole="button"
+                disabled={processingAction}
                 onPress={closeActionModal}
-                disabled={processingAction}
+                style={({ pressed }) => [S.button, S.cancel, pressed && S.pressed]}
               >
-                <Text style={styles.cancelConfirmText}>
-                  Batal
-                </Text>
+                <Text style={S.cancelText}>Batal</Text>
               </Pressable>
-
               <Pressable
-                style={[
-                  styles.confirmButton,
-                  actionTarget?.type !== 'open' && styles.confirmDanger,
-                  processingAction && styles.disabledButton,
-                ]}
-                onPress={handleSessionAction}
+                accessibilityRole="button"
                 disabled={processingAction}
+                onPress={handleSessionAction}
+                style={({ pressed }) => [
+                  S.button,
+                  actionTarget?.type === 'open' ? S.confirm : S.danger,
+                  processingAction && S.disabled,
+                  pressed && S.pressed,
+                ]}
               >
                 {processingAction ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.confirmButtonText}>
-                    {actionButtonText}
-                  </Text>
+                  <Text style={S.confirmText}>{actionButtonText}</Text>
                 )}
               </Pressable>
             </View>
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+
+    </View>
   );
 }
 
@@ -989,117 +905,37 @@ export default function AssistantSessionsScreen() {
 
 const styles = StyleSheet.create({
 
-  // HALAMAN UTAMA
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-  },
-
-  content: {
-    paddingBottom: 40,
-  },
-
-  pageContent: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    gap: 16,
-  },
-
-  sessionItem: {
-    paddingHorizontal: 20,
-  },
-  tileNote: {
-    fontFamily: FONT.regular,
-    color: '#FFFFFF',
-    fontSize: 13,
-    lineHeight: 18,
-  },
-
-  separator: {
-    height: 12,
-  },
-
-  centered: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    flex: 1,
-    justifyContent: 'center',
-    padding: 25,
-    gap: 10,
-  },
-
-  // JUDUL
-  header: {
-    gap: 6,
-  },
-
-  title: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 27,
-  },
-
-  subtitle: {
-    fontFamily: FONT.regular,
-    color: '#5F5F66',
-    fontSize: 13,
-    lineHeight: 20,
-  },
-
-  // TOMBOL TAMBAH
-  addButton: {
-    alignItems: 'center',
-    backgroundColor: '#F47321',
-    borderRadius: 999,
-    flexDirection: 'row',
-    gap: 6,
-    justifyContent: 'center',
-    minHeight: 40,
-    paddingHorizontal: 16,
-  },
-
-  addButtonText: {
-    fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 13,
-  },
-
-  confirmDanger: {
-    backgroundColor: '#E00000',
-  },
-  pressed: {
-    opacity: 0.65,
-  },
-
-  disabledButton: {
-    opacity: 0.5,
-  },
-
   // NOTIFIKASI
   successBox: {
-    backgroundColor: '#F47321',
-    borderRadius: 11,
-    padding: 12,
+    backgroundColor: CARD_BG,
+    borderColor: C.green,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
 
   successText: {
-    fontFamily: FONT.regular,
-    color: '#FFFFFF',
+    fontFamily: FONT.medium,
+    color: C.green,
     fontSize: 12,
-    lineHeight: 18,
+    lineHeight: 16,
   },
 
   errorBox: {
-    backgroundColor: '#E00000',
-    borderRadius: 11,
-    padding: 12,
+    backgroundColor: CARD_BG,
+    borderColor: C.red,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
 
   errorText: {
-    fontFamily: FONT.regular,
-    color: '#FFFFFF',
+    fontFamily: FONT.medium,
+    color: C.red,
     fontSize: 12,
-    lineHeight: 18,
+    lineHeight: 16,
   },
 
   mutedText: {
@@ -1110,85 +946,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
-  // DAFTAR SESI
-  sectionHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 12,
-    justifyContent: 'space-between',
-    marginBottom: 16,
-    marginTop: 8,
-  },
-
-
-  sectionTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 19,
-  },
-
-
-
-
-  // KARTU SESI
-
-
-
-
-  // STATUS SESI
-
-
-
-
-
-
-
-  // DETAIL SESI
-
-
-
-
-  // WAKTU SESI
-
-
-
-  // REKAP KEHADIRAN
-
-
-  // TOMBOL AKSI
-
-
-
-
-
-
-
-
-
-
-
-
   // KONDISI KOSONG
-  emptyCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    marginHorizontal: 20,
-    padding: 20,
-    gap: 9,
-    borderColor: '#8E8E93',
-    borderWidth: 1,
-  },
-
-  emptyIcon: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 25,
-    height: 50,
-    justifyContent: 'center',
-    width: 50,
-    marginBottom: 4,
-  },
 
   emptyTitle: {
     fontFamily: FONT.extrabold,
@@ -1196,317 +954,229 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
 
-  emptyText: {
-    fontFamily: FONT.regular,
-    color: '#5F5F66',
-    fontSize: 13,
-    lineHeight: 20,
-    marginTop: 4,
-    textAlign: 'center',
+});
+
+// ==========================================
+// KARTU SESI (Figma "SESI & PRESENSI")
+// ==========================================
+
+const SESSION_CHIP: Record<PracticumSession['status'], { label: string; tone: ChipTone }> = {
+  dibuka: { label: 'BERLANGSUNG', tone: 'accent' },
+  dijadwalkan: { label: 'BELUM DIBUKA', tone: 'outline' },
+  ditutup: { label: 'SELESAI', tone: 'outline' },
+};
+
+function clock(date: Date): string {
+  return formatClock(date).replace('.', ':');
+}
+
+function SessionCard({
+  item,
+  onLayout,
+  onEdit,
+  onCheck,
+  onOpen,
+  onClose,
+}: {
+  item: PracticumSession;
+  onLayout: (event: LayoutChangeEvent) => void;
+  /** Hanya untuk sesi yang belum dibuka. */
+  onEdit: () => void;
+  onCheck: () => void;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
+  const chip = SESSION_CHIP[item.status];
+  const timeText = item.waktuMulai
+    ? item.waktuSelesai
+      ? `${clock(item.waktuMulai)} - ${clock(item.waktuSelesai)} WIB`
+      : `${clock(item.waktuMulai)} WIB`
+    : item.scheduleTime;
+
+  return (
+    // Kartu tidak bisa ditekan; semua aksi lewat tombol (edit, cek presensi, buka/tutup).
+    <View
+      onLayout={onLayout}
+      accessible={false}
+      accessibilityLabel={`${item.practicumName}, ${item.moduleTitle}, ${chip.label.toLowerCase()}`}
+      style={ui.card}
+    >
+      <View style={ui.cardText}>
+        <Text style={ui.cardTitle} numberOfLines={1}>
+          {item.practicumName}
+        </Text>
+        <Text style={ui.cardModule} numberOfLines={1}>
+          {item.moduleTitle}
+        </Text>
+        <View style={ui.metaList}>
+          <View style={ui.metaRow}>
+            {item.waktuMulai ? <MetaItem icon="calendarBold" text={formatSessionDate(item.waktuMulai)} /> : null}
+            <MetaItem icon="timeBold" text={timeText} />
+          </View>
+          <MetaItem icon="locationBold" text={item.classRoom} />
+        </View>
+      </View>
+
+      <View style={ui.cardSide}>
+        <StatusChip label={chip.label} tone={chip.tone} />
+        <View style={ui.actions}>
+          {item.status === 'dijadwalkan' ? <ActionSquare icon="editBold" label="Edit sesi" onPress={onEdit} /> : null}
+          <ActionSquare icon="attendanceBold" label="Cek presensi" onPress={onCheck} />
+          {item.status === 'dijadwalkan' ? <ActionSquare icon="playBold" label="Buka sesi" onPress={onOpen} /> : null}
+          {item.status === 'dibuka' ? <ActionSquare icon="stopBold" label="Tutup sesi" onPress={onClose} /> : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const ui = StyleSheet.create({
+  formSheet: {
+    maxHeight: '92%',
   },
-
-  // ==========================================
-  // MODAL TAMBAH / EDIT
-  // ==========================================
-
-  modalOverlay: {
+  sheetHeader: {
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    flex: 1,
     justifyContent: 'center',
-    padding: 20,
   },
-
-  modalContainer: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 23,
-    maxHeight: '90%',
-    padding: 21,
-    width: '100%',
+  sheetTitle: {
+    paddingHorizontal: 48,
   },
-
-  modalHandle: {
-    alignSelf: 'center',
-    backgroundColor: '#8E8E93',
-    borderRadius: 5,
-    height: 5,
-    marginBottom: 17,
-    width: 42,
+  sheetHeaderSide: {
+    position: 'absolute',
+    right: 0,
   },
-
-  modalHeader: {
-    gap: 5,
-    marginBottom: 5,
+  formContent: {
+    gap: 6,
+    paddingBottom: 4,
   },
-
-  modalHeaderRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 12,
-    justifyContent: 'space-between',
-  },
-  modalDeleteButton: {
-    alignItems: 'center',
-    borderColor: '#E00000',
-    borderRadius: 10,
+  input: {
+    backgroundColor: CARD_BG,
+    borderColor: BORDER_COLOR,
+    borderRadius: 11,
     borderWidth: 1,
-    height: 40,
-    justifyContent: 'center',
-    width: 40,
+    color: C.ink,
+    fontFamily: FONT.medium,
+    fontSize: 14,
+    minHeight: 46,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
-  modalTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 21,
+  inputMultiline: {
+    minHeight: 84,
   },
-
-
-  // PILIH JADWAL
-  label: {
-    fontFamily: FONT.bold,
-    color: '#111014',
-    fontSize: 13,
-    marginBottom: 8,
-    marginTop: 15,
+  optional: {
+    color: C.muted,
+    fontFamily: FONT.regular,
   },
-
   timeRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
   },
-
   timeColumn: {
     flex: 1,
+    gap: 6,
   },
-
-  optionalLabel: {
-    fontFamily: FONT.regular,
-    color: '#5F5F66',
-    fontSize: 11,
-  },
-
-
-
-
-
-
-
-
-
-  legacyLabNotice: {
-    backgroundColor: '#E00000',
-    borderRadius: 10,
-    marginBottom: 9,
-    padding: 11,
-  },
-
-  legacyLabNoticeText: {
-    fontFamily: FONT.regular,
-    color: '#FFFFFF',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-
-  labStateBox: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    flexDirection: 'row',
-    gap: 10,
-    padding: 14,
-    borderColor: '#8E8E93',
-    borderWidth: 1,
-  },
-
-  labStateText: {
-    fontFamily: FONT.regular,
-    color: '#5F5F66',
-    fontSize: 12,
-  },
-
-  labErrorBox: {
-    backgroundColor: '#E00000',
-    borderRadius: 12,
-    gap: 9,
-    padding: 12,
-  },
-
-  labErrorText: {
-    fontFamily: FONT.regular,
-    color: '#FFFFFF',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-
-  labRetryButton: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-  },
-
-  labRetryButtonText: {
-    fontFamily: FONT.bold,
-    color: '#111014',
-    fontSize: 12,
-  },
-
-  // INPUT
-  input: {
-    fontFamily: FONT.regular,
-    backgroundColor: '#FFFFFF',
-    borderColor: '#8E8E93',
-    borderRadius: 11,
-    borderWidth: 1,
-    color: '#111014',
-    fontSize: 14,
-    minHeight: 90,
-    paddingHorizontal: 12,
-    paddingVertical: 13,
-  },
-
-  inputSingle: {
-    minHeight: 48,
-  },
-
-  modalError: {
-    fontFamily: FONT.regular,
-    color: '#E00000',
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 10,
-  },
-
-  // TOMBOL MODAL
-  modalActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 20,
-    marginBottom: 5,
-  },
-
-  cancelButton: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 11,
+  page: {
+    backgroundColor: PAGE_BG,
     flex: 1,
-    padding: 13,
-    borderColor: '#8E8E93',
-    borderWidth: 1,
   },
-
-  cancelButtonText: {
-    fontFamily: FONT.bold,
-    color: '#111014',
-    fontSize: 13,
-  },
-
-  saveButton: {
+  centered: {
     alignItems: 'center',
-    backgroundColor: '#F47321',
-    borderRadius: 11,
-    flex: 1,
-    padding: 13,
-  },
-
-  saveButtonText: {
-    fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 13,
-  },
-
-  // ==========================================
-  // MODAL KONFIRMASI AKSI
-  // ==========================================
-
-  confirmBackdrop: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    flex: 1,
+    gap: 8,
     justifyContent: 'center',
-    paddingHorizontal: 28,
+    padding: 25,
   },
-
-  confirmCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 23,
-    elevation: 10,
-    gap: 13,
-    maxWidth: 400,
-    padding: 23,
-    width: '100%',
+  filters: {
+    flexDirection: 'row',
+    gap: 6,
+    justifyContent: 'flex-end',
+    marginTop: 14,
+    paddingHorizontal: ASPRAK_H_PADDING,
   },
-
-  confirmTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 21,
+  addRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 8,
+    paddingHorizontal: ASPRAK_H_PADDING,
   },
-
-  confirmDescription: {
-    fontFamily: FONT.regular,
-    color: '#5F5F66',
-    fontSize: 13,
-    lineHeight: 20,
-  },
-
-  confirmInfo: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 13,
+  // Ukuran sama dengan tombol filter (tinggi 34, radius 17).
+  addButton: {
+    alignItems: 'center',
+    backgroundColor: C.accent,
+    borderRadius: 17,
+    flexDirection: 'row',
     gap: 5,
-    padding: 13,
-    borderColor: '#8E8E93',
+    height: 34,
+    paddingHorizontal: 12,
+  },
+  addButtonText: {
+    color: C.white,
+    fontFamily: FONT.semibold,
+    fontSize: 12.5,
+    letterSpacing: -0.3,
+  },
+  banners: {
+    gap: 8,
+    marginTop: 12,
+    paddingHorizontal: ASPRAK_H_PADDING,
+  },
+  body: {
+    flex: 1,
+    marginTop: 10,
+    paddingHorizontal: ASPRAK_H_PADDING,
+  },
+  card: {
+    backgroundColor: CARD_BG,
+    borderColor: BORDER_COLOR,
+    borderRadius: 18,
     borderWidth: 1,
-  },
-
-  confirmInfoName: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 14,
-  },
-
-  confirmInfoDetail: {
-    fontFamily: FONT.regular,
-    color: '#5F5F66',
-    fontSize: 12,
-  },
-
-  confirmActions: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 5,
+    gap: 8,
+    paddingBottom: 10,
+    paddingLeft: 16,
+    paddingRight: 10,
+    paddingTop: 10,
   },
-
-  cancelConfirmButton: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 11,
+  cardPressed: {
+    opacity: 0.75,
+  },
+  cardText: {
     flex: 1,
-    justifyContent: 'center',
-    paddingVertical: 14,
-    borderColor: '#8E8E93',
-    borderWidth: 1,
+    paddingTop: 2,
   },
-
-  cancelConfirmText: {
+  cardTitle: {
+    color: C.ink,
     fontFamily: FONT.bold,
-    color: '#111014',
-    fontSize: 13,
+    fontSize: 14,
+    letterSpacing: -0.3,
+    lineHeight: 18,
   },
-
-  confirmButton: {
+  cardModule: {
+    color: C.accent,
+    fontFamily: FONT.semibold,
+    fontSize: 13,
+    letterSpacing: -0.2,
+    lineHeight: 16,
+    marginTop: 2,
+  },
+  metaList: {
+    gap: 4,
+    marginTop: 8,
+  },
+  metaRow: {
     alignItems: 'center',
-    backgroundColor: '#F47321',
-    borderRadius: 11,
-    flex: 1,
-    justifyContent: 'center',
-    paddingVertical: 14,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: 10,
+    rowGap: 4,
   },
-
-  confirmButtonText: {
-    fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 13,
+  cardSide: {
+    alignItems: 'flex-end',
+    gap: 8,
+    justifyContent: 'space-between',
+  },
+  actions: {
+    flexDirection: 'row',
+    gap: 6,
   },
 });

@@ -15,7 +15,6 @@ import { useColorScheme } from 'react-native';
 
 import { FONT_SOURCES } from '@/constants/fonts';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
-import { PracticumProvider } from '@/context/PracticumContext';
 import { AssistantSessionsProvider } from '@/features/assistant/state/assistant-sessions-context';
 import { PushNotificationProvider } from '@/features/notifications/state/push-notification-context';
 import {
@@ -82,7 +81,8 @@ function RootNavigator() {
       {/* Pintu masuk & detail sesi bersama untuk pengguna yang sudah login */}
       <Stack.Protected guard={isLoggedIn} redirectTo="/login">
         <Stack.Screen name="index" />
-        <Stack.Screen name="session/[id]" />
+        {/* Riwayat notifikasi (dibuka dari tombol lonceng di beranda) */}
+        <Stack.Screen name="notifications" />
       </Stack.Protected>
 
       {/* Navigasi khusus Praktikan */}
@@ -90,7 +90,7 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="attendance/[sessionId]" />
         <Stack.Screen name="leave/[id]" />
-        {/* Tagihan denda & riwayat pembayaran (juga tujuan deep link siprak://payments) */}
+        {/* Deep link siprak://payments: diteruskan ke tab Presensi & Tagihan */}
         <Stack.Screen name="payments" />
       </Stack.Protected>
 
@@ -118,11 +118,9 @@ export default function RootLayout() {
       <AuthProvider>
         <SplashScreenController fontsReady={fontsReady} />
         <PushNotificationProvider>
-          <PracticumProvider>
-            <AssistantSessionsProvider>
-              {fontsReady ? <RootNavigator /> : null}
-            </AssistantSessionsProvider>
-          </PracticumProvider>
+          <AssistantSessionsProvider>
+            {fontsReady ? <RootNavigator /> : null}
+          </AssistantSessionsProvider>
         </PushNotificationProvider>
       </AuthProvider>
     </ThemeProvider>

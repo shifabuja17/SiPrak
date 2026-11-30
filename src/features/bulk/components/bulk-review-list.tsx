@@ -7,15 +7,11 @@ import {
   View,
 } from 'react-native';
 
-import SegmentedTabs from '@/components/common/SegmentedTabs';
+import { EMPTY_CARD, EMPTY_TEXT } from '@/components/common/empty-card';
+import { FigmaIcon, type FigmaIconName } from '@/components/common/FigmaIcon';
+import { BORDER_COLOR, CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
-import {
-  Chip,
-  PillButton,
-  SoftCard,
-  TAB_BAR_SPACE,
-  UI,
-} from '@/features/praktikan/ui/praktikan-ui';
+import { PillTabsBar } from '@/features/aslab-dashboard/components/dashboard-ui';
 
 import type {
   BulkFieldSpec,
@@ -53,8 +49,20 @@ const FILTER_OPTIONS: { key: BulkReviewFilter; label: string }[] = [
   { key: 'errors', label: 'Error' },
 ];
 
+const C = {
+  ink: '#000000',
+  accent: '#F47321',
+  green: '#34C759',
+  yellow: '#FFCC00',
+  red: '#FF383C',
+  grey: '#C7C7CC',
+  muted: '#8E8E93',
+  white: '#FFFFFF',
+};
+
 /**
- * Komponen reusable daftar review & perbaikan data bulk import (FR-07 & FR-08).
+ * Daftar review & perbaikan data bulk import (FR-07 & FR-08): kartu ringkasan, filter
+ * status, lalu kartu per baris dengan tombol bulat edit & terima/tolak.
  */
 export default function BulkReviewList<T>({
   rows,
@@ -121,7 +129,7 @@ export default function BulkReviewList<T>({
     if (row.errors.length > 0 && row.status === 'denied') {
       setToggleWarning({
         rowId: row.rowId,
-        message: `Baris #${row.rowIndex} masih bermasalah (${row.errors.length} error). Perbaiki lewat tombol Edit sebelum menerima baris ini.`,
+        message: `Baris #${row.rowIndex} masih bermasalah (${row.errors.length} error). Perbaiki lewat tombol edit sebelum menerima baris ini.`,
       });
       return;
     }
@@ -156,253 +164,121 @@ export default function BulkReviewList<T>({
 
   return (
     <View style={styles.root}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {headerExtra}
 
-        {/* RINGKASAN DINAMIS */}
-        <SoftCard style={styles.summaryCard}>
-          <Text style={styles.summaryTitle}>Ringkasan Review Data</Text>
-
-          <View style={styles.statsGrid}>
-            <View style={styles.statTile}>
-              <Text style={styles.statValue}>{summary.total}</Text>
-              <Text style={styles.statLabel}>Total Baris</Text>
-            </View>
-
-            <View style={[styles.statTile, styles.statTileAccent]}>
-              <Text style={[styles.statValue, styles.statValueOnColor]}>
-                {summary.accepted}
-              </Text>
-              <Text style={[styles.statLabel, styles.statLabelOnColor]}>
-                Siap Disimpan
-              </Text>
-            </View>
-
-            <View style={[styles.statTile, styles.statTileDark]}>
-              <Text style={[styles.statValue, styles.statValueOnColor]}>
-                {summary.denied}
-              </Text>
-              <Text style={[styles.statLabel, styles.statLabelOnColor]}>
-                Ditolak
-              </Text>
-            </View>
-
-            <View
-              style={[
-                styles.statTile,
-                summary.withErrors > 0 && styles.statTileDanger,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.statValue,
-                  summary.withErrors > 0 && styles.statValueDanger,
-                ]}
-              >
-                {summary.withErrors}
-              </Text>
-              <Text
-                style={[
-                  styles.statLabel,
-                  summary.withErrors > 0 && styles.statLabelDanger,
-                ]}
-              >
-                Bermasalah
-              </Text>
-            </View>
+        {/* RINGKASAN */}
+        <View style={styles.card}>
+          <View style={styles.stats}>
+            <Stat label="Total" value={summary.total} color={C.ink} />
+            <Stat label="Diterima" value={summary.accepted} color={C.green} />
+            <Stat label="Ditolak" value={summary.denied} color={C.muted} />
+            <Stat label="Bermasalah" value={summary.withErrors} color={summary.withErrors > 0 ? C.red : C.muted} />
           </View>
 
           {summary.duplicateInFile > 0 || summary.duplicateInDb > 0 ? (
-            <Text style={styles.duplicateSummaryText}>
-              Terdeteksi duplikat: {summary.duplicateInFile} di file,{' '}
-              {summary.duplicateInDb} sudah ada di Firestore.
+            <Text style={styles.duplicateText}>
+              Duplikat: {summary.duplicateInFile} di file, {summary.duplicateInDb} sudah terdaftar.
             </Text>
           ) : null}
 
           <View style={styles.bulkActions}>
-            <PillButton
-              label="Accept Semua Valid"
-              variant="accent"
+            <Pill
+              label="Terima Semua Valid"
               disabled={validButDeniedCount === 0}
               onPress={() => {
                 setToggleWarning(null);
                 onAcceptAllValid();
               }}
-              style={styles.bulkActionButton}
             />
-            <PillButton
-              label="Deny Semua"
-              variant="outline"
+            <Pill
+              label="Tolak Semua"
+              outline
               disabled={summary.accepted === 0}
               onPress={() => {
                 setToggleWarning(null);
                 onDenyAll();
               }}
-              style={styles.bulkActionButton}
             />
           </View>
-        </SoftCard>
+        </View>
 
         {/* FILTER STATUS */}
-        <SegmentedTabs
-          options={FILTER_OPTIONS}
-          value={filter}
-          onChange={setFilter}
-        />
+        <PillTabsBar<BulkReviewFilter> options={FILTER_OPTIONS} value={filter} onChange={setFilter} compact />
 
         {/* DAFTAR BARIS */}
         {filteredRows.length === 0 ? (
-          <SoftCard style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>Tidak Ada Baris Ditampilkan</Text>
+          <View style={styles.empty}>
             <Text style={styles.emptyText}>
-              {rows.length === 0
-                ? emptyMessage
-                : 'Tidak ada baris yang sesuai dengan filter status saat ini.'}
+              {rows.length === 0 ? emptyMessage : 'Tidak ada baris yang cocok dengan filter'}
             </Text>
-          </SoftCard>
+          </View>
         ) : (
           filteredRows.map((row) => {
             const hasErrors = row.errors.length > 0;
             const isAccepted = row.status === 'accepted';
-            const rowWarning =
-              toggleWarning?.rowId === row.rowId ? toggleWarning.message : null;
+            const rowWarning = toggleWarning?.rowId === row.rowId ? toggleWarning.message : null;
 
             return (
-              <SoftCard
-                key={row.rowId}
-                style={[
-                  styles.rowCard,
-                  hasErrors && styles.rowCardError,
-                ]}
-              >
+              <View key={row.rowId} style={[styles.card, hasErrors && styles.cardError]}>
                 <View style={styles.rowHeader}>
-                  <View style={styles.rowBadgeGroup}>
-                    <Text style={styles.rowNumber}>Baris #{row.rowIndex}</Text>
-                    <Chip
-                      label={isAccepted ? 'ACCEPTED' : 'DENIED'}
-                      tone={isAccepted ? 'accent' : 'dark'}
-                    />
-                    {row.isDuplicateInFile ? (
-                      <Chip label="Duplikat File" tone="soft" />
-                    ) : null}
-                    {row.isDuplicateInDb ? (
-                      <Chip label="Duplikat DB" tone="soft" />
-                    ) : null}
+                  <Text style={styles.rowNumber}>Baris #{row.rowIndex}</Text>
+                  <View style={styles.chips}>
+                    {row.isDuplicateInFile ? <Chip label="DUPLIKAT FILE" color={C.yellow} /> : null}
+                    {row.isDuplicateInDb ? <Chip label="SUDAH TERDAFTAR" color={C.yellow} /> : null}
+                    <Chip label={isAccepted ? 'DITERIMA' : 'DITOLAK'} color={isAccepted ? C.green : null} />
                   </View>
                 </View>
 
-                {/* RINGKASAN FIELD */}
-                <View style={styles.fieldsTable}>
+                <View style={styles.fields}>
                   {fields.map((field) => {
                     const value = (row.raw[field.key] ?? '').trim();
-                    const isEmptyRequired =
-                      Boolean(field.required) && value.length === 0;
-
+                    const missing = Boolean(field.required) && value.length === 0;
                     return (
-                      <View
-                        key={`${row.rowId}-${field.key}`}
-                        style={styles.fieldRow}
-                      >
+                      <View key={`${row.rowId}-${field.key}`} style={styles.fieldRow}>
                         <Text style={styles.fieldLabel}>{field.label}</Text>
                         <Text
-                          style={[
-                            styles.fieldValue,
-                            isEmptyRequired && styles.fieldValueMissing,
-                            value.length === 0 &&
-                              !isEmptyRequired &&
-                              styles.fieldValueEmpty,
-                          ]}
+                          style={[styles.fieldValue, missing && styles.fieldMissing, !value && !missing && styles.fieldEmpty]}
+                          numberOfLines={2}
                         >
-                          {value.length > 0
-                            ? value
-                            : isEmptyRequired
-                              ? '(Wajib diisi)'
-                              : '-'}
+                          {value || (missing ? 'Wajib diisi' : '-')}
                         </Text>
                       </View>
                     );
                   })}
                 </View>
 
-                {/* DAFTAR ERROR VALIDASI */}
                 {hasErrors ? (
-                  <View style={styles.errorListBox}>
-                    <Text style={styles.errorListTitle}>
-                      Alasan Penolakan ({row.errors.length}):
-                    </Text>
+                  <View style={styles.errorBox}>
                     {row.errors.map((err, idx) => (
-                      <Text
-                        key={`${row.rowId}-msg-${idx}`}
-                        style={styles.errorListItem}
-                      >
+                      <Text key={`${row.rowId}-msg-${idx}`} style={styles.errorText}>
                         • {err}
                       </Text>
                     ))}
                   </View>
                 ) : null}
 
-                {rowWarning ? (
-                  <View style={styles.warningBox}>
-                    <Text style={styles.warningText}>{rowWarning}</Text>
-                  </View>
-                ) : null}
+                {rowWarning ? <Text style={styles.warningText}>{rowWarning}</Text> : null}
 
-                {/* AKSI PER BARIS */}
+                {/* Aksi: edit, lalu terima / tolak baris. */}
                 <View style={styles.rowActions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      isAccepted
-                        ? `Tolak baris ${row.rowIndex}`
-                        : `Terima baris ${row.rowIndex}`
-                    }
-                    onPress={() => handleToggleRow(row)}
-                    style={({ pressed }) => [
-                      styles.rowActionButton,
-                      isAccepted
-                        ? styles.toggleDenyButton
-                        : hasErrors
-                          ? styles.toggleBlockedButton
-                          : styles.toggleAcceptButton,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.rowActionText,
-                        isAccepted
-                          ? styles.toggleDenyText
-                          : hasErrors
-                            ? styles.toggleBlockedText
-                            : styles.toggleAcceptText,
-                      ]}
-                    >
-                      {isAccepted ? 'Deny Baris' : 'Accept Baris'}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Edit data baris ${row.rowIndex}`}
+                  <RoundButton
+                    icon="editBold"
+                    color={C.accent}
+                    label={`Edit baris ${row.rowIndex}`}
                     onPress={() => {
                       setEditError(null);
                       setEditingRowId(row.rowId);
                     }}
-                    style={({ pressed }) => [
-                      styles.rowActionButton,
-                      styles.editButton,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.editButtonText}>
-                      Edit / Lengkapi Data
-                    </Text>
-                  </Pressable>
+                  />
+                  <RoundButton
+                    icon={isAccepted ? 'declineBold' : 'acceptBold'}
+                    color={isAccepted ? C.red : hasErrors ? C.grey : C.green}
+                    label={isAccepted ? `Tolak baris ${row.rowIndex}` : `Terima baris ${row.rowIndex}`}
+                    onPress={() => handleToggleRow(row)}
+                  />
                 </View>
-              </SoftCard>
+              </View>
             );
           })
         )}
@@ -426,236 +302,256 @@ export default function BulkReviewList<T>({
   );
 }
 
+function Stat({ label, value, color }: { label: string; value: number; color: string }) {
+  return (
+    <View style={styles.stat}>
+      <Text style={[styles.statValue, { color }]}>{value}</Text>
+      <Text style={styles.statLabel}>{label}</Text>
+    </View>
+  );
+}
+
+/** Chip kecil; `color` null = abu-abu bergaris. */
+function Chip({ label, color }: { label: string; color: string | null }) {
+  return (
+    <View style={[styles.chip, color ? { backgroundColor: color } : styles.chipOutline]}>
+      <Text style={[styles.chipText, !color && styles.chipTextMuted]}>{label}</Text>
+    </View>
+  );
+}
+
+function Pill({
+  label,
+  onPress,
+  outline = false,
+  disabled = false,
+}: {
+  label: string;
+  onPress: () => void;
+  outline?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.pill,
+        outline ? styles.pillOutline : styles.pillFilled,
+        disabled && styles.dim,
+        pressed && styles.pressed,
+      ]}
+    >
+      <Text style={[styles.pillText, outline && styles.pillTextOutline]} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function RoundButton({
+  icon,
+  color,
+  label,
+  onPress,
+}: {
+  icon: FigmaIconName;
+  color: string;
+  label: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={4}
+      onPress={onPress}
+      style={({ pressed }) => [styles.round, { backgroundColor: color }, pressed && styles.pressed]}
+    >
+      <FigmaIcon name={icon} size={20} color={C.white} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
   scrollContent: {
-    gap: 14,
-    paddingBottom: TAB_BAR_SPACE,
+    gap: 10,
+    paddingBottom: 24,
   },
-  summaryCard: {
-    gap: 12,
-  },
-  summaryTitle: {
-    color: UI.ink,
-    fontFamily: FONT.extrabold,
-    fontSize: 16,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  statTile: {
-    backgroundColor: UI.soft,
-    borderRadius: 16,
-    flexBasis: '48%',
-    flexGrow: 1,
-    gap: 2,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  statTileAccent: {
-    backgroundColor: UI.accent,
-  },
-  statTileDark: {
-    backgroundColor: UI.ink,
-  },
-  statTileDanger: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FCA5A5',
+  card: {
+    backgroundColor: CARD_BG,
+    borderColor: BORDER_COLOR,
+    borderRadius: 18,
     borderWidth: 1,
+    gap: 10,
+    padding: 14,
+  },
+  cardError: {
+    borderColor: C.red,
+  },
+  stats: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  stat: {
+    alignItems: 'center',
+    backgroundColor: PAGE_BG,
+    borderRadius: 12,
+    flex: 1,
+    paddingVertical: 8,
   },
   statValue: {
-    color: UI.ink,
-    fontFamily: FONT.extrabold,
+    fontFamily: FONT.bold,
     fontSize: 20,
-  },
-  statValueOnColor: {
-    color: UI.onColor,
-  },
-  statValueDanger: {
-    color: UI.danger,
+    letterSpacing: -0.6,
   },
   statLabel: {
-    color: UI.muted,
+    color: C.muted,
     fontFamily: FONT.medium,
-    fontSize: 12,
+    fontSize: 10.5,
   },
-  statLabelOnColor: {
-    color: UI.onColorMuted,
-  },
-  statLabelDanger: {
-    color: '#991B1B',
-  },
-  duplicateSummaryText: {
-    color: UI.muted,
+  duplicateText: {
+    color: C.muted,
     fontFamily: FONT.medium,
     fontSize: 12,
   },
   bulkActions: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
   },
-  bulkActionButton: {
+  pill: {
+    alignItems: 'center',
+    borderRadius: 17,
     flex: 1,
-    minHeight: 44,
+    height: 34,
+    justifyContent: 'center',
     paddingHorizontal: 12,
   },
-  emptyCard: {
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 26,
+  pillFilled: {
+    backgroundColor: C.accent,
   },
-  emptyTitle: {
-    color: UI.ink,
-    fontFamily: FONT.bold,
-    fontSize: 15,
+  pillOutline: {
+    backgroundColor: CARD_BG,
+    borderColor: C.accent,
+    borderWidth: 1,
+  },
+  pillText: {
+    color: C.white,
+    fontFamily: FONT.semibold,
+    fontSize: 12.5,
+    letterSpacing: -0.3,
+  },
+  pillTextOutline: {
+    color: C.accent,
+  },
+  dim: {
+    opacity: 0.45,
+  },
+  pressed: {
+    opacity: 0.7,
+  },
+  empty: {
+    ...EMPTY_CARD,
+    height: 96,
   },
   emptyText: {
-    color: UI.muted,
-    fontFamily: FONT.regular,
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  rowCard: {
-    gap: 12,
-    padding: 16,
-  },
-  rowCardError: {
-    borderColor: UI.danger,
-    borderWidth: 1.5,
+    ...EMPTY_TEXT,
   },
   rowHeader: {
     alignItems: 'center',
     flexDirection: 'row',
+    gap: 8,
     justifyContent: 'space-between',
   },
-  rowBadgeGroup: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
   rowNumber: {
-    color: UI.ink,
-    fontFamily: FONT.extrabold,
-    fontSize: 15,
+    color: C.ink,
+    fontFamily: FONT.bold,
+    fontSize: 14,
+    letterSpacing: -0.3,
   },
-  fieldsTable: {
-    backgroundColor: '#FAFAFA',
-    borderColor: UI.line,
-    borderRadius: 14,
+  chips: {
+    flexDirection: 'row',
+    flexShrink: 1,
+    flexWrap: 'wrap',
+    gap: 4,
+    justifyContent: 'flex-end',
+  },
+  chip: {
+    alignItems: 'center',
+    borderRadius: 9,
+    height: 18,
+    justifyContent: 'center',
+    paddingHorizontal: 9,
+  },
+  chipOutline: {
+    backgroundColor: '#F2F2F7',
+    borderColor: C.grey,
     borderWidth: 1,
-    gap: 6,
-    padding: 12,
+  },
+  chipText: {
+    color: C.white,
+    fontFamily: FONT.bold,
+    fontSize: 7.5,
+    letterSpacing: 0.2,
+  },
+  chipTextMuted: {
+    color: C.muted,
+  },
+  fields: {
+    gap: 4,
   },
   fieldRow: {
     flexDirection: 'row',
     gap: 10,
-    justifyContent: 'space-between',
   },
   fieldLabel: {
-    color: UI.muted,
+    color: C.muted,
     fontFamily: FONT.medium,
-    fontSize: 12,
-    width: '38%',
+    fontSize: 12.5,
+    width: 92,
   },
   fieldValue: {
-    color: UI.ink,
+    color: C.ink,
     flex: 1,
     fontFamily: FONT.semibold,
+    fontSize: 12.5,
+  },
+  fieldMissing: {
+    color: C.red,
+  },
+  fieldEmpty: {
+    color: C.grey,
+  },
+  errorBox: {
+    gap: 2,
+  },
+  errorText: {
+    color: C.red,
+    fontFamily: FONT.medium,
     fontSize: 12,
-    textAlign: 'right',
-  },
-  fieldValueMissing: {
-    color: UI.danger,
-    fontFamily: FONT.bold,
-  },
-  fieldValueEmpty: {
-    color: '#9CA3AF',
-    fontFamily: FONT.regular,
-  },
-  errorListBox: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FCA5A5',
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 3,
-    padding: 10,
-  },
-  errorListTitle: {
-    color: UI.danger,
-    fontFamily: FONT.bold,
-    fontSize: 12,
-  },
-  errorListItem: {
-    color: '#991B1B',
-    fontFamily: FONT.regular,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  warningBox: {
-    backgroundColor: '#FFF7ED',
-    borderColor: UI.accent,
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 10,
+    lineHeight: 16,
   },
   warningText: {
-    color: '#9A3412',
-    fontFamily: FONT.semibold,
+    color: '#B58900',
+    fontFamily: FONT.medium,
     fontSize: 12,
-    lineHeight: 17,
+    lineHeight: 16,
   },
   rowActions: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 6,
+    justifyContent: 'flex-end',
   },
-  rowActionButton: {
+  round: {
     alignItems: 'center',
-    borderRadius: 999,
-    flex: 1,
+    borderRadius: 19,
+    height: 38,
     justifyContent: 'center',
-    minHeight: 40,
-    paddingHorizontal: 12,
-  },
-  toggleAcceptButton: {
-    backgroundColor: UI.accent,
-  },
-  toggleDenyButton: {
-    backgroundColor: UI.page,
-    borderColor: UI.ink,
-    borderWidth: 1.5,
-  },
-  toggleBlockedButton: {
-    backgroundColor: UI.soft,
-    borderColor: UI.line,
-    borderWidth: 1,
-  },
-  editButton: {
-    backgroundColor: UI.ink,
-  },
-  rowActionText: {
-    fontFamily: FONT.bold,
-    fontSize: 12,
-  },
-  toggleAcceptText: {
-    color: UI.onColor,
-  },
-  toggleDenyText: {
-    color: UI.ink,
-  },
-  toggleBlockedText: {
-    color: UI.muted,
-  },
-  editButtonText: {
-    color: UI.onColor,
-    fontFamily: FONT.bold,
-    fontSize: 12,
-  },
-  pressed: {
-    opacity: 0.72,
+    width: 38,
   },
 });

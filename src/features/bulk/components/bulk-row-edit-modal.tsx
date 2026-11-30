@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -11,8 +12,10 @@ import {
   View,
 } from 'react-native';
 
+import { BORDER_COLOR, CARD_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
-import { PillButton, UI } from '@/features/praktikan/ui/praktikan-ui';
+import { sheetStyles } from '@/components/common/sheet-styles';
+import { UI } from '@/features/praktikan/ui/praktikan-ui';
 
 import type { BulkFieldSpec, BulkReviewRow } from '../types';
 
@@ -89,10 +92,6 @@ export default function BulkRowEditModal<T>({
               <Text style={styles.title}>
                 Edit Data Baris #{targetRow.rowIndex}
               </Text>
-              <Text style={styles.subtitle}>
-                Perbaiki atau lengkapi kolom di bawah ini lalu simpan untuk
-                memvalidasi ulang seluruh tabel.
-              </Text>
             </View>
             <Pressable
               accessibilityRole="button"
@@ -155,7 +154,7 @@ export default function BulkRowEditModal<T>({
                     placeholder={
                       field.placeholder ?? `Masukkan ${field.label.toLowerCase()}`
                     }
-                    placeholderTextColor="#9CA3AF"
+                    placeholderTextColor="#8E8E93"
                     keyboardType={field.keyboardType ?? 'default'}
                     multiline={Boolean(field.multiline)}
                     autoCapitalize="none"
@@ -173,20 +172,22 @@ export default function BulkRowEditModal<T>({
           </ScrollView>
 
           <View style={styles.actions}>
-            <PillButton
-              label="Batal"
-              variant="outline"
+            <Pressable
+              accessibilityRole="button"
               disabled={saving}
               onPress={onClose}
-              style={styles.actionButton}
-            />
-            <PillButton
-              label="Simpan & Validasi"
-              variant="accent"
-              loading={saving}
+              style={({ pressed }) => [sheetStyles.button, sheetStyles.cancel, pressed && sheetStyles.pressed]}
+            >
+              <Text style={sheetStyles.cancelText}>Batal</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={saving}
               onPress={handleSubmit}
-              style={styles.actionButton}
-            />
+              style={({ pressed }) => [sheetStyles.button, sheetStyles.confirm, (pressed || saving) && sheetStyles.pressed]}
+            >
+              {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={sheetStyles.confirmText}>Simpan</Text>}
+            </Pressable>
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -218,11 +219,11 @@ const styles = StyleSheet.create({
     width: 44,
   },
   header: {
-    alignItems: 'flex-start',
     flexDirection: 'row',
     gap: 12,
     justifyContent: 'space-between',
     marginBottom: 12,
+    alignItems: 'center',
   },
   headerText: {
     flex: 1,
@@ -232,21 +233,23 @@ const styles = StyleSheet.create({
     color: UI.ink,
     fontFamily: FONT.extrabold,
     fontSize: 19,
-  },
-  subtitle: {
-    color: UI.muted,
-    fontFamily: FONT.regular,
-    fontSize: 13,
-    lineHeight: 18,
+    textAlign: 'center',
+    paddingHorizontal: 64,
   },
   closeButton: {
-    backgroundColor: UI.soft,
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    alignItems: 'center',
+    backgroundColor: CARD_BG,
+    borderColor: UI.accent,
+    borderRadius: 15,
+    borderWidth: 1,
+    height: 30,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    position: 'absolute',
+    right: 0,
   },
   closeText: {
-    color: UI.ink,
+    color: UI.accent,
     fontFamily: FONT.semibold,
     fontSize: 12,
   },
@@ -261,8 +264,8 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   errorBox: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FCA5A5',
+    backgroundColor: CARD_BG,
+    borderColor: UI.danger,
     borderRadius: 14,
     borderWidth: 1,
     gap: 4,
@@ -274,7 +277,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   errorItem: {
-    color: '#991B1B',
+    color: UI.danger,
     fontFamily: FONT.regular,
     fontSize: 12,
     lineHeight: 17,
@@ -303,15 +306,16 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   input: {
-    backgroundColor: UI.page,
-    borderColor: UI.border,
-    borderRadius: 14,
+    backgroundColor: CARD_BG,
+    borderColor: BORDER_COLOR,
+    borderRadius: 11,
     borderWidth: 1,
     color: UI.ink,
-    fontFamily: FONT.regular,
+    fontFamily: FONT.medium,
     fontSize: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    minHeight: 46,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   inputMultiline: {
     minHeight: 72,
@@ -324,8 +328,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     marginTop: 12,
-  },
-  actionButton: {
-    flex: 1,
   },
 });

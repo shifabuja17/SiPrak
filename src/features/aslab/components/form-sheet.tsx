@@ -12,6 +12,8 @@ import {
   type TextInputProps,
 } from 'react-native';
 
+import { SHEET_COLORS, sheetStyles } from '@/components/common/sheet-styles';
+import { BORDER_COLOR, CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
 import { UI } from '@/features/praktikan/ui/praktikan-ui';
 
@@ -27,6 +29,7 @@ export default function FormSheet({
   onSubmit,
   children,
   overlay,
+  headerAction,
 }: {
   visible: boolean;
   title: string;
@@ -39,6 +42,8 @@ export default function FormSheet({
   children: ReactNode;
   /** Modal lain yang ditumpuk di atas sheet (mis. pemilih peta). */
   overlay?: ReactNode;
+  /** Tombol kecil di pojok kanan atas, sejajar judul (mis. Bulk Insert). */
+  headerAction?: ReactNode;
 }) {
   const close = () => {
     if (!saving) onClose();
@@ -59,8 +64,9 @@ export default function FormSheet({
             <View style={styles.card}>
               <View style={styles.handle} />
               <View style={styles.header}>
-                <Text style={styles.title}>{title}</Text>
+                <Text style={[styles.title, headerAction ? styles.titleWithAction : null]}>{title}</Text>
                 {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+                {headerAction ? <View style={styles.headerAction}>{headerAction}</View> : null}
               </View>
 
               {children}
@@ -177,72 +183,61 @@ const styles = StyleSheet.create({
   scroll: { flexGrow: 0, maxHeight: '92%', width: '100%' },
   scrollContent: { flexGrow: 1 },
   card: {
-    backgroundColor: UI.page,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    backgroundColor: PAGE_BG,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     gap: 6,
-    padding: 22,
     paddingBottom: 32,
+    paddingHorizontal: 22,
+    paddingTop: 12,
   },
-  handle: { alignSelf: 'center', backgroundColor: UI.border, borderRadius: 5, height: 5, marginBottom: 8, width: 42 },
-  header: { gap: 4, marginBottom: 8 },
-  title: { fontFamily: FONT.extrabold, color: UI.ink, fontSize: 21 },
-  subtitle: { fontFamily: FONT.regular, color: UI.muted, fontSize: 13, lineHeight: 19 },
-  label: { fontFamily: FONT.bold, color: UI.ink, fontSize: 13, marginTop: 8 },
-  requiredMark: { color: UI.danger },
+  handle: { alignSelf: 'center', backgroundColor: SHEET_COLORS.grey, borderRadius: 3, height: 5, marginBottom: 6, width: 40 },
+  header: { gap: 4, justifyContent: 'center', marginBottom: 6, minHeight: 30 },
+  title: { color: SHEET_COLORS.ink, fontFamily: FONT.bold, fontSize: 22, letterSpacing: -1, textAlign: 'center' },
+  titleWithAction: { paddingHorizontal: 72 },
+  headerAction: { position: 'absolute', right: 0, top: 0 },
+  subtitle: { color: SHEET_COLORS.muted, fontFamily: FONT.regular, fontSize: 13, lineHeight: 18, textAlign: 'center' },
+  label: { color: SHEET_COLORS.ink, fontFamily: FONT.semibold, fontSize: 13, marginTop: 8 },
+  requiredMark: { color: SHEET_COLORS.red },
   input: {
-    fontFamily: FONT.regular,
-    backgroundColor: UI.page,
-    borderColor: UI.border,
+    backgroundColor: CARD_BG,
+    borderColor: BORDER_COLOR,
     borderRadius: 11,
     borderWidth: 1,
-    color: UI.ink,
+    color: SHEET_COLORS.ink,
+    fontFamily: FONT.medium,
     fontSize: 14,
+    minHeight: 46,
     paddingHorizontal: 12,
-    paddingVertical: 11,
+    paddingVertical: 10,
   },
-  inputError: { borderColor: UI.danger },
-  fieldError: { fontFamily: FONT.regular, color: UI.danger, fontSize: 11, lineHeight: 16 },
-  hint: { fontFamily: FONT.regular, color: UI.muted, fontSize: 11, lineHeight: 16 },
+  inputError: { borderColor: SHEET_COLORS.red },
+  fieldError: { color: SHEET_COLORS.red, fontFamily: FONT.medium, fontSize: 11.5, lineHeight: 16 },
+  hint: { color: SHEET_COLORS.muted, fontFamily: FONT.regular, fontSize: 11.5, lineHeight: 16 },
   row: { flexDirection: 'row', gap: 10 },
   col: { flex: 1, gap: 4 },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 4 },
   chip: {
-    backgroundColor: UI.soft,
-    borderColor: UI.line,
-    borderRadius: 999,
+    alignItems: 'center',
+    backgroundColor: CARD_BG,
+    borderColor: SHEET_COLORS.accent,
+    borderRadius: 17,
     borderWidth: 1,
+    height: 34,
+    justifyContent: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 7,
   },
-  chipActive: { backgroundColor: UI.ink, borderColor: UI.ink },
-  chipText: { fontFamily: FONT.semibold, color: UI.ink, fontSize: 12 },
-  chipTextActive: { color: UI.onColor },
-  submitErrorBox: { backgroundColor: UI.danger, borderRadius: 11, marginTop: 10, padding: 12 },
-  submitErrorText: { fontFamily: FONT.regular, color: UI.onColor, fontSize: 12, lineHeight: 18 },
-  actions: { flexDirection: 'row', gap: 10, marginTop: 16 },
-  cancelButton: {
-    alignItems: 'center',
-    borderColor: UI.border,
-    borderRadius: 12,
-    borderWidth: 1,
-    flex: 1,
-    justifyContent: 'center',
-    minHeight: 46,
-    padding: 13,
-  },
-  cancelText: { fontFamily: FONT.bold, color: UI.ink, fontSize: 14 },
-  saveButton: {
-    alignItems: 'center',
-    backgroundColor: UI.accent,
-    borderRadius: 12,
-    flex: 1.4,
-    justifyContent: 'center',
-    minHeight: 46,
-    padding: 13,
-  },
+  chipActive: { backgroundColor: SHEET_COLORS.accent },
+  chipText: { color: SHEET_COLORS.accent, fontFamily: FONT.semibold, fontSize: 12.5 },
+  chipTextActive: { color: SHEET_COLORS.white },
+  submitErrorBox: { ...sheetStyles.errorBox, marginTop: 10 },
+  submitErrorText: { ...sheetStyles.error },
+  actions: { ...sheetStyles.actions, marginTop: 16 },
+  cancelButton: { ...sheetStyles.button, ...sheetStyles.cancel },
+  cancelText: { ...sheetStyles.cancelText },
+  saveButton: { ...sheetStyles.button, ...sheetStyles.confirm },
   savingRow: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  saveText: { fontFamily: FONT.bold, color: UI.onColor, fontSize: 14 },
-  pressed: { opacity: 0.72 },
-  disabled: { opacity: 0.55 },
+  saveText: { ...sheetStyles.confirmText },
+  pressed: { opacity: 0.7 },
+  disabled: { opacity: 0.5 },
 });

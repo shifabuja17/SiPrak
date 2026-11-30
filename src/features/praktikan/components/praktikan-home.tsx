@@ -19,14 +19,14 @@ import { pickFeatured, sessionDayKey, wibDayKey } from '@/components/common/sess
 import { BORDER_COLOR, CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
 import { useAuth } from '@/context/AuthContext';
-import { useMyFines } from '@/features/payments/hooks/use-my-fines';
+import { useUnreadNotificationCount } from '@/features/notifications/hooks/use-unread-notifications';
 import { NotificationStatusBanner } from '@/features/notifications/components/notification-status-banner';
 import type { PraktikanSession, SessionAttendanceDoc } from '@/features/praktikan/types';
 import { useFitCount } from '@/features/praktikan/hooks/use-fit-count';
 import { formatMeetingTitle } from '@/features/praktikan/utils/format';
-import { formatClock } from '@/utils/session-time';
+import { formatClock, formatShortDayDate } from '@/utils/session-time';
 
-import { CheckIcon, WalletIcon } from './praktikan-home-icons';
+import { CheckIcon } from './praktikan-home-icons';
 import MonthPickerSheet from './month-picker-sheet';
 import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 import { isAttendancePresent } from '@/features/praktikan/services/praktikan-attendance';
@@ -78,15 +78,9 @@ function dateFromKey(key: string): Date {
   return new Date(`${key}T12:00:00+07:00`);
 }
 
-/** "24, November 2026" (format sapaan pada desain). */
+/** "Sel, 1 Desember 2026" (tanggal di bawah sapaan). */
 function greetingDate(date: Date): string {
-  const day = date.toLocaleDateString('id-ID', { timeZone: TIME_ZONE, day: 'numeric' });
-  const monthYear = date.toLocaleDateString('id-ID', {
-    timeZone: TIME_ZONE,
-    month: 'long',
-    year: 'numeric',
-  });
-  return `${day}, ${monthYear}`;
+  return formatShortDayDate(date);
 }
 
 /** "November 2026" */
@@ -157,23 +151,55 @@ function openAttendance(sessionId: string) {
 // HALAMAN
 // ==========================================
 
+/** Jumlah hadir dari total peserta kelas (beranda Asprak). */
+export interface AttendanceCount {
+  hadir: number;
+  total: number;
+}
+
 export interface PraktikanHomeProps {
   sessions: PraktikanSession[];
-  attendanceBySessionId: Record<string, SessionAttendanceDoc | null>;
+  /** Presensi milik Praktikan sendiri (penentu tombol "Sudah Presensi"). */
+  attendanceBySessionId?: Record<string, SessionAttendanceDoc | null>;
   /** Banner error / info yang ditampilkan di atas kartu sorotan. */
   banners?: ReactNode;
   /** Ditampilkan bila belum ada sesi sama sekali (loading, error, kosong). */
   emptyState?: ReactNode;
+  /**
+   * Mode Asprak: judul "Sesi Praktikum", tanpa tombol tagihan, kartu membuka halaman
+   * cek presensi, dan kartu sesi berlangsung/selesai menampilkan jumlah hadir.
+   */
+  asprak?: {
+    attendanceCounts: Record<string, AttendanceCount>;
+    onOpenSession: (sessionId: string) => void;
+  };
+}
+
+/** Tombol lonceng di kanan atas beranda; titik oranye bila ada notifikasi belum dibaca. */
+function NotificationButton() {
+  const unread = useUnreadNotificationCount();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={unread > 0 ? `Notifikasi, ${unread} belum dibaca` : 'Notifikasi'}
+      onPress={() => router.push('/notifications')}
+      style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
+    >
+      <FigmaIcon name="notification" size={24} color={C.accent} />
+      {unread > 0 ? <View style={styles.unreadDot} /> : null}
+    </Pressable>
+  );
 }
 
 export default function PraktikanHome({
   sessions,
-  attendanceBySessionId,
+  attendanceBySessionId = {},
   banners,
   emptyState,
+  asprak,
 }: PraktikanHomeProps) {
   const { profile } = useAuth();
-  const { unpaidCount } = useMyFines();
+  const openSession = asprak?.onOpenSession ?? openAttendance;
 
   const now = new Date();
   const todayKey = wibDayKey(now);
@@ -218,7 +244,7 @@ export default function PraktikanHome({
   const currentPage = Math.min(page, pageCount - 1);
   const visible = daySessions.slice(currentPage * pageSize, currentPage * pageSize + pageSize);
 
-  const name = profile?.nama?.trim() || 'Praktikan';
+  const name = profile?.nama?.trim() || (asprak ? 'Asisten' : 'Praktikan');
   const selectedDate = dateFromKey(selectedDay);
 
   return (
@@ -236,16 +262,8 @@ export default function PraktikanHome({
             </Text>
             <Text style={styles.greetingDate}>{greetingDate(now)}</Text>
           </View>
-          {/* Tagihan denda: titik oranye bila ada yang belum lunas */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={unpaidCount > 0 ? `Tagihan, ${unpaidCount} belum dibayar` : 'Tagihan'}
-            onPress={() => router.push('/payments')}
-            style={({ pressed }) => [styles.avatar, pressed && styles.pressed]}
-          >
-            <WalletIcon size={24} color={C.ink} />
-            {unpaidCount > 0 ? <View style={styles.finesDot} /> : null}
-          </Pressable>
+          {/* Tombol notifikasi: ukuran & gaya sama dengan avatar, ikon oranye. */}
+          <NotificationButton />
         </View>
 
         {banners ? <View style={styles.banners}>{banners}</View> : null}
@@ -253,7 +271,14 @@ export default function PraktikanHome({
         {/* KARTU SOROTAN */}
         <FeaturedCard
           session={featured}
-          attended={featured ? isAttendancePresent(attendanceBySessionId[featured.id]) : false}
+          attended={!asprak && featured ? isAttendancePresent(attendanceBySessionId[featured.id]) : false}
+          onOpen={openSession}
+          openLabel={asprak ? 'Cek Presensi' : 'Presensi'}
+          emptyText={
+            asprak
+              ? 'Kamu tidak memiliki sesi praktikum mendatang...'
+              : 'Kamu tidak memiliki jadwal praktikum mendatang...'
+          }
         />
 
         {/* PIL BULAN: ditekan untuk memilih bulan lain */}
@@ -280,14 +305,12 @@ export default function PraktikanHome({
         {/* JADWAL KAMU */}
         <View style={styles.section}>
           <View style={styles.sectionText}>
-            <Text style={styles.sectionTitle}>Jadwal Kamu</Text>
+            <Text style={styles.sectionTitle}>{asprak ? 'Sesi Praktikum' : 'Jadwal Kamu'}</Text>
             <Text style={styles.sectionSubtitle}>{fullDate(selectedDate)}</Text>
           </View>
 
           {/* Halaman daftar, di kanan judul */}
-          {visible.length > 0 ? (
-            <Pager page={currentPage} pageCount={pageCount} onChange={setPage} />
-          ) : null}
+          {pageCount > 1 ? <Pager page={currentPage} pageCount={pageCount} onChange={setPage} /> : null}
         </View>
 
         {/* Sisa ruang sampai navbar; jumlah kartu menyesuaikan tinggi area ini. */}
@@ -301,7 +324,17 @@ export default function PraktikanHome({
           ) : (
             <View style={styles.list}>
               {visible.map((session) => (
-                <SessionCard key={session.id} session={session} onLayout={itemLayout(session.id)} />
+                <SessionCard
+                  key={session.id}
+                  session={session}
+                  onLayout={itemLayout(session.id)}
+                  onOpen={openSession}
+                  attendance={
+                    asprak && session.status !== 'dijadwalkan'
+                      ? asprak.attendanceCounts[session.id] ?? null
+                      : undefined
+                  }
+                />
               ))}
             </View>
           )}
@@ -347,17 +380,22 @@ function FeaturedArcs() {
 function FeaturedCard({
   session,
   attended,
+  onOpen,
+  openLabel,
+  emptyText,
 }: {
   session: PraktikanSession | null;
   attended: boolean;
+  onOpen: (sessionId: string) => void;
+  /** Label tombol saat sesi berlangsung, mis. "Presensi" / "Cek Presensi". */
+  openLabel: string;
+  emptyText: string;
 }) {
   if (!session) {
     return (
       <View style={[styles.featured, styles.featuredEmpty]}>
         <FeaturedArcs />
-        <Text style={styles.featuredEmptyText}>
-          Kamu tidak memiliki jadwal praktikum mendatang...
-        </Text>
+        <Text style={styles.featuredEmptyText}>{emptyText}</Text>
       </View>
     );
   }
@@ -391,7 +429,7 @@ function FeaturedCard({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Sudah presensi, lihat presensi"
-          onPress={() => openAttendance(session.id)}
+          onPress={() => onOpen(session.id)}
           style={({ pressed }) => [styles.featuredButton, styles.doneButton, pressed && styles.pressed]}
         >
           <Text style={[styles.featuredButtonText, styles.doneText]}>Sudah Presensi</Text>
@@ -402,13 +440,13 @@ function FeaturedCard({
       ) : (
         <Pressable
           accessibilityRole="button"
-          onPress={() => openAttendance(session.id)}
+          onPress={() => onOpen(session.id)}
           style={({ pressed }) => [styles.featuredButton, pressed && styles.pressed]}
         >
           <View style={styles.buttonDot}>
             <FigmaIcon name="arrowRight" size={16} color={C.white} />
           </View>
-          <Text style={styles.featuredButtonText}>{isOpen ? 'Presensi' : 'Cek Detail'}</Text>
+          <Text style={styles.featuredButtonText}>{isOpen ? openLabel : 'Cek Detail'}</Text>
         </Pressable>
       )}
     </View>
@@ -545,9 +583,14 @@ function DayStrip({
 function SessionCard({
   session,
   onLayout,
+  onOpen,
+  attendance,
 }: {
   session: PraktikanSession;
   onLayout?: (event: LayoutChangeEvent) => void;
+  onOpen: (sessionId: string) => void;
+  /** Mode Asprak: jumlah hadir (null = sedang dimuat; undefined = tidak ditampilkan). */
+  attendance?: AttendanceCount | null;
 }) {
   const kind = chipKind(session);
   return (
@@ -555,7 +598,7 @@ function SessionCard({
       onLayout={onLayout}
       accessibilityRole="button"
       accessibilityLabel={`${session.practicumName}, ${CHIP_LABEL[kind].toLowerCase()}`}
-      onPress={() => openAttendance(session.id)}
+      onPress={() => onOpen(session.id)}
       style={({ pressed }) => [styles.sessionCard, pressed && styles.pressed]}
     >
       <View style={styles.cardHeader}>
@@ -582,6 +625,14 @@ function SessionCard({
             {session.classRoom}
           </Text>
         </View>
+        {attendance !== undefined ? (
+          <View style={styles.cardMetaItem}>
+            <FigmaIcon name="profileBold" size={13} color={C.accent} />
+            <Text style={styles.cardMetaText}>
+              {attendance ? `${attendance.hadir}/${attendance.total} hadir` : '…'}
+            </Text>
+          </View>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -686,7 +737,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 50,
   },
-  finesDot: {
+  unreadDot: {
     backgroundColor: C.accent,
     borderColor: CARD_BG,
     borderRadius: 6,
@@ -696,9 +747,6 @@ const styles = StyleSheet.create({
     right: 9,
     top: 9,
     width: 12,
-  },
-  avatarSpacer: {
-    width: 50,
   },
   greeting: {
     alignItems: 'center',

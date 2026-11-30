@@ -4,6 +4,7 @@ import { Pressable, StatusBar, StyleSheet, Text, View, type LayoutChangeEvent } 
 import { useTabBarOverlap } from '@/components/app-tabs';
 import { FigmaIcon } from '@/components/common/FigmaIcon';
 import { wibDayKey } from '@/components/common/session-schedule';
+import { courseKeyFromCode } from '@/features/academic/mappers';
 import { BORDER_COLOR, CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
 import type { LeaveRequestDoc, PraktikanSession, SessionAttendanceDoc } from '@/features/praktikan/types';
@@ -140,10 +141,15 @@ export function buildHistoryEntries(
     const leave = leaveBySessionId[session.id];
     const base = {
       session,
-      classKey: classInitials(session.practicumName),
+      classKey: courseKeyFromCode(session.classCode) ?? classInitials(session.practicumName),
       dayKey: session.waktuMulai ? wibDayKey(session.waktuMulai) : null,
       sortTime: session.waktuMulai?.getTime() ?? session.createdAt?.getTime() ?? 0,
     };
+    // Status izin / tidak hadir yang diatur Asprak secara manual.
+    const manual =
+      attendance?.correctedBy && (attendance.status === 'izin' || attendance.status === 'tidak_hadir')
+        ? attendance
+        : null;
     if (isAttendancePresent(attendance)) {
       const byAsprak = !!attendance.correctedBy;
       list.push({
@@ -151,6 +157,13 @@ export function buildHistoryEntries(
         kind: 'hadir',
         recordedTime: formatAttendanceTimeWIB(byAsprak ? (attendance.correctedAt ?? attendance.waktu) : attendance.waktu),
         recordedBy: byAsprak ? 'Asisten Praktikum' : 'Praktikan',
+      });
+    } else if (manual) {
+      list.push({
+        ...base,
+        kind: manual.status === 'izin' ? 'izin' : 'tidak-hadir',
+        recordedTime: formatAttendanceTimeWIB(manual.correctedAt ?? null),
+        recordedBy: 'Asisten Praktikum',
       });
     } else if (leave?.status === 'diterima') {
       list.push({
@@ -174,8 +187,16 @@ export default function AttendanceHistory({
   entries,
   banners,
   placeholder,
+  title = 'Riwayat Kehadiran',
+  tabs,
+  children,
 }: {
   entries: readonly HistoryEntry[];
+  title?: string;
+  /** Tab di bawah header (halaman Presensi & Tagihan). */
+  tabs?: ReactNode;
+  /** Pengganti seluruh isi di bawah tab (mis. tab Tagihan). */
+  children?: ReactNode;
   /** Banner galat ringan di bawah filter. */
   banners?: ReactNode;
   /** Pengganti daftar saat memuat / galat. */
@@ -236,76 +257,82 @@ export default function AttendanceHistory({
   return (
     <View style={styles.page}>
       <StatusBar barStyle="dark-content" />
-      <HistoryHeader title="Riwayat Kehadiran" />
+      <HistoryHeader title={title} />
 
-      <View style={styles.filters}>
-        <FilterDropdown
-          accessibilityLabel="Filter kelas"
-          icon={<BookIcon size={14} color={C.accent} />}
-          label={classFilter === ALL ? 'Semua Kelas' : classFilter}
-          options={classOptions}
-          value={classFilter}
-          onChange={applyFilter(setClassFilter)}
-        />
-        <FilterChip
-          accessibilityLabel="Filter tanggal"
-          icon={<FigmaIcon name="calendar" size={14} color={C.accent} />}
-          label={dayFilter === ALL ? 'Semua Tanggal' : dayLabel(dayFilter)}
-          active={datePickerVisible}
-          onPress={() => setDatePickerVisible(true)}
-        />
-        <FilterDropdown
-          accessibilityLabel="Urutkan"
-          icon={<FunnelIcon size={14} color={C.accent} />}
-          label={sort === 'oldest' ? 'Terlama' : 'Terbaru'}
-          options={SORT_OPTIONS}
-          value={sort}
-          onChange={applyFilter(setSort)}
-        />
-      </View>
+      {children ?? (
+        <>
+          {tabs}
 
-      {banners ? <View style={styles.banners}>{banners}</View> : null}
-
-      {/* Isi berhenti di atas navbar melayang; halaman tidak bisa digulir. */}
-      <View style={[styles.body, { paddingBottom: tabBarOverlap + NAVBAR_GAP }]}>
-        {placeholder ? (
-          placeholder
-        ) : visible.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>
-              {isFiltered
-                ? 'Tidak ada riwayat yang cocok dengan filter'
-                : 'Riwayat kehadiran kamu akan muncul disini'}
-            </Text>
+          <View style={styles.filters}>
+            <FilterDropdown
+              accessibilityLabel="Filter kelas"
+              icon={<BookIcon size={14} color={C.accent} />}
+              label={classFilter === ALL ? 'Kelas' : classFilter}
+              options={classOptions}
+              value={classFilter}
+              onChange={applyFilter(setClassFilter)}
+            />
+            <FilterChip
+              accessibilityLabel="Filter tanggal"
+              icon={<FigmaIcon name="calendar" size={14} color={C.accent} />}
+              label={dayFilter === ALL ? 'Tanggal' : dayLabel(dayFilter)}
+              active={datePickerVisible}
+              onPress={() => setDatePickerVisible(true)}
+            />
+            <FilterDropdown
+              accessibilityLabel="Urutkan"
+              icon={<FunnelIcon size={14} color={C.accent} />}
+              label={sort === 'oldest' ? 'Terlama' : 'Terbaru'}
+              options={SORT_OPTIONS}
+              value={sort}
+              onChange={applyFilter(setSort)}
+            />
           </View>
-        ) : (
-          <>
-            <View style={styles.list} onLayout={onAreaLayout}>
-              {visible.map((entry) => (
-                <HistoryCard key={entry.session.id} entry={entry} onLayout={itemLayout(entry.session.id)} />
-              ))}
-            </View>
-            {/* Tempat tombol halaman selalu disisihkan supaya posisinya tetap. */}
-            <View style={styles.pagerSlot}>
-              {pageCount > 1 ? (
-                <Pager page={currentPage} pageCount={pageCount} onChange={setPage} />
-              ) : null}
-            </View>
-          </>
-        )}
-      </View>
 
-      <DatePickerSheet
-        visible={datePickerVisible}
-        value={dayFilter === ALL ? null : dayFilter}
-        todayKey={wibDayKey(new Date())}
-        markedDays={markedDays}
-        onClose={() => setDatePickerVisible(false)}
-        onSelect={(dayKey) => {
-          applyFilter(setDayFilter)(dayKey ?? ALL);
-          setDatePickerVisible(false);
-        }}
-      />
+          {banners ? <View style={styles.banners}>{banners}</View> : null}
+
+          {/* Isi berhenti di atas navbar melayang; halaman tidak bisa digulir. */}
+          <View style={[styles.body, { paddingBottom: tabBarOverlap + NAVBAR_GAP }]}>
+            {placeholder ? (
+              placeholder
+            ) : visible.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyText}>
+                  {isFiltered
+                    ? 'Tidak ada riwayat yang cocok dengan filter'
+                    : 'Riwayat kehadiran kamu akan muncul disini'}
+                </Text>
+              </View>
+            ) : (
+              <>
+                <View style={styles.list} onLayout={onAreaLayout}>
+                  {visible.map((entry) => (
+                    <HistoryCard key={entry.session.id} entry={entry} onLayout={itemLayout(entry.session.id)} />
+                  ))}
+                </View>
+                {/* Tombol halaman hanya muncul bila isi tidak muat satu halaman. */}
+                {pageCount > 1 ? (
+                  <View style={styles.pagerSlot}>
+                    <Pager page={currentPage} pageCount={pageCount} onChange={setPage} />
+                  </View>
+                ) : null}
+              </>
+            )}
+          </View>
+
+          <DatePickerSheet
+            visible={datePickerVisible}
+            value={dayFilter === ALL ? null : dayFilter}
+            todayKey={wibDayKey(new Date())}
+            markedDays={markedDays}
+            onClose={() => setDatePickerVisible(false)}
+            onSelect={(dayKey) => {
+              applyFilter(setDayFilter)(dayKey ?? ALL);
+              setDatePickerVisible(false);
+            }}
+          />
+        </>
+      )}
     </View>
   );
 }

@@ -89,8 +89,8 @@ function failAll(input: TransferValidationInput, userIds: string[], reason: stri
 
 /**
  * Validasi murni pemindahan anggota antar kelas.
- * Praktikan hanya boleh pindah ke kelas dengan mata kuliah & periode yang sama.
- * Asprak boleh pindah ke kelas mana pun.
+ * Praktikan & Asprak hanya boleh pindah ke kelas dengan mata kuliah yang sama;
+ * praktikan juga harus pada periode yang sama.
  */
 export function validateTransfer(input: TransferValidationInput): TransferValidationOutput {
   const sourceId = input.sourceClassId.trim();
@@ -111,17 +111,16 @@ export function validateTransfer(input: TransferValidationInput): TransferValida
   if (!input.sourceClass) return failAll(input, userIds, `Kelas asal "${sourceId}" tidak ditemukan.`);
   if (!input.targetClass) return failAll(input, userIds, `Kelas tujuan "${targetId}" tidak ditemukan.`);
 
-  if (input.peran === 'praktikan') {
-    if (input.sourceClass.mataKuliahId !== input.targetClass.mataKuliahId) {
-      return failAll(
-        input,
-        userIds,
-        `Praktikan hanya bisa dipindah ke kelas dengan mata kuliah yang sama (${input.sourceClass.kode} → ${input.targetClass.kode}).`,
-      );
-    }
-    if (input.sourceClass.periode !== input.targetClass.periode) {
-      return failAll(input, userIds, 'Praktikan hanya bisa dipindah ke kelas pada periode yang sama.');
-    }
+  const roleLabel = input.peran === 'praktikan' ? 'Praktikan' : 'Asprak';
+  if (input.sourceClass.mataKuliahId !== input.targetClass.mataKuliahId) {
+    return failAll(
+      input,
+      userIds,
+      `${roleLabel} hanya bisa dipindah ke kelas dengan mata kuliah yang sama (${input.sourceClass.kode} → ${input.targetClass.kode}).`,
+    );
+  }
+  if (input.peran === 'praktikan' && input.sourceClass.periode !== input.targetClass.periode) {
+    return failAll(input, userIds, 'Praktikan hanya bisa dipindah ke kelas pada periode yang sama.');
   }
 
   const entries: TransferPlanEntry[] = [];

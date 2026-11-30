@@ -12,9 +12,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { SHEET_COLORS as SC, sheetStyles } from '@/components/common/sheet-styles';
+import HistoryHeader from '@/features/praktikan/components/history-header';
+
+import { BORDER_COLOR, CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
 import { getCurrentDeviceLocation } from '@/features/location/services/device-location';
-import { UI } from '@/features/praktikan/ui/praktikan-ui';
 
 import {
   DEFAULT_ROOM_RADIUS_METERS as DEFAULT_LABORATORY_RADIUS_METERS,
@@ -112,21 +115,13 @@ export default function LabLocationPickerModal({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <SafeAreaView style={styles.safeArea} edges={['bottom']}>
+        <HistoryHeader title="Lokasi & Radius" art="rectangles" onBack={onClose} />
         <KeyboardAvoidingView style={styles.flex} behavior="padding">
-          <View style={styles.header}>
-            <Text style={styles.title}>Pilih Lokasi &amp; Radius</Text>
-            <Pressable onPress={onClose} style={styles.closeBtn}>
-              <Text style={styles.closeBtnText}>Tutup</Text>
-            </Pressable>
-          </View>
 
           <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
             <View style={styles.noticeBox}>
-              <Text style={styles.noticeText}>
-                Peta interaktif hanya tersedia di aplikasi Android / iOS. Di versi web,
-                gunakan preset titik awal, lokasi browser, atau input manual.
-              </Text>
+              <Text style={styles.noticeText}>Peta hanya tersedia di aplikasi Android / iOS.</Text>
             </View>
 
             <Pressable
@@ -135,7 +130,7 @@ export default function LabLocationPickerModal({
               style={[styles.gpsBtn, locating && styles.disabled]}
             >
               {locating ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={SC.accent} />
               ) : (
                 <Text style={styles.gpsBtnText}>Gunakan Lokasi Saat Ini</Text>
               )}
@@ -143,7 +138,7 @@ export default function LabLocationPickerModal({
 
             {gpsError ? <Text style={styles.errorInline}>{gpsError}</Text> : null}
 
-            <Text style={styles.label}>Preset Titik Awal FSM UNDIP</Text>
+            <Text style={styles.label}>Preset Lokasi</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
               {DEFAULT_LABORATORIES.map((preset) => (
                 <Pressable
@@ -196,11 +191,11 @@ export default function LabLocationPickerModal({
             {validationError ? <Text style={styles.errorInline}>{validationError}</Text> : null}
 
             <View style={styles.actions}>
-              <Pressable onPress={onClose} style={styles.cancelBtn}>
+              <Pressable onPress={onClose} style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}>
                 <Text style={styles.cancelText}>Batal</Text>
               </Pressable>
-              <Pressable onPress={handleConfirm} style={styles.confirmBtn}>
-                <Text style={styles.confirmText}>Konfirmasi Lokasi</Text>
+              <Pressable onPress={handleConfirm} style={({ pressed }) => [styles.confirmBtn, pressed && styles.pressed]}>
+                <Text style={styles.confirmText}>Pilih Lokasi</Text>
               </Pressable>
             </View>
           </ScrollView>
@@ -212,73 +207,53 @@ export default function LabLocationPickerModal({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  safeArea: { backgroundColor: UI.page, flex: 1 },
-  header: {
-    alignItems: 'center',
-    borderBottomColor: UI.line,
-    borderBottomWidth: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-  },
-  title: { fontFamily: FONT.extrabold, color: UI.ink, fontSize: 18 },
-  closeBtn: { backgroundColor: UI.soft, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
-  closeBtnText: { fontFamily: FONT.bold, color: UI.ink, fontSize: 12 },
-  content: { gap: 10, padding: 20 },
-  noticeBox: { backgroundColor: UI.soft, borderRadius: 12, padding: 12 },
-  noticeText: { fontFamily: FONT.regular, color: UI.muted, fontSize: 12, lineHeight: 18 },
+  safeArea: { backgroundColor: PAGE_BG, flex: 1 },
+  content: { gap: 10, paddingBottom: 24, paddingHorizontal: 22, paddingTop: 16 },
+  noticeBox: { backgroundColor: CARD_BG, borderColor: BORDER_COLOR, borderRadius: 14, borderWidth: 1, padding: 12 },
+  noticeText: { color: SC.muted, fontFamily: FONT.medium, fontSize: 12.5, lineHeight: 17, textAlign: 'center' },
   gpsBtn: {
     alignItems: 'center',
-    backgroundColor: UI.ink,
-    borderRadius: 999,
-    minHeight: 44,
-    justifyContent: 'center',
-    padding: 12,
-  },
-  gpsBtnText: { fontFamily: FONT.bold, color: UI.onColor, fontSize: 13 },
-  label: { fontFamily: FONT.bold, color: UI.ink, fontSize: 13, marginTop: 4 },
-  chipRow: { flexDirection: 'row', gap: 8 },
-  chip: {
-    backgroundColor: UI.soft,
-    borderColor: UI.line,
-    borderRadius: 999,
+    backgroundColor: CARD_BG,
+    borderColor: SC.accent,
+    borderRadius: 20,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    height: 40,
+    justifyContent: 'center',
   },
-  chipActive: { backgroundColor: UI.accent, borderColor: UI.accent },
-  chipText: { fontFamily: FONT.semibold, color: UI.ink, fontSize: 12 },
-  chipTextActive: { color: UI.onColor },
+  gpsBtnText: { color: SC.accent, fontFamily: FONT.semibold, fontSize: 13.5 },
+  label: { color: SC.ink, fontFamily: FONT.semibold, fontSize: 13, marginTop: 4 },
+  chipRow: { flexDirection: 'row', gap: 6 },
+  chip: {
+    alignItems: 'center',
+    backgroundColor: CARD_BG,
+    borderColor: SC.accent,
+    borderRadius: 17,
+    borderWidth: 1,
+    height: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  chipActive: { backgroundColor: SC.accent },
+  chipText: { color: SC.accent, fontFamily: FONT.semibold, fontSize: 12.5 },
+  chipTextActive: { color: SC.white },
   input: {
-    fontFamily: FONT.regular,
-    backgroundColor: UI.page,
-    borderColor: UI.border,
+    backgroundColor: CARD_BG,
+    borderColor: BORDER_COLOR,
     borderRadius: 11,
     borderWidth: 1,
-    color: UI.ink,
+    color: SC.ink,
+    fontFamily: FONT.medium,
     fontSize: 14,
+    minHeight: 46,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  errorInline: { fontFamily: FONT.regular, color: UI.danger, fontSize: 12 },
-  actions: { flexDirection: 'row', gap: 10, marginTop: 10 },
-  cancelBtn: {
-    alignItems: 'center',
-    borderColor: UI.border,
-    borderRadius: 12,
-    borderWidth: 1,
-    flex: 1,
-    padding: 13,
-  },
-  cancelText: { fontFamily: FONT.bold, color: UI.ink, fontSize: 14 },
-  confirmBtn: {
-    alignItems: 'center',
-    backgroundColor: UI.accent,
-    borderRadius: 12,
-    flex: 1.5,
-    padding: 13,
-  },
-  confirmText: { fontFamily: FONT.bold, color: UI.onColor, fontSize: 14 },
+  errorInline: { ...sheetStyles.error },
+  actions: { ...sheetStyles.actions, marginTop: 10 },
+  cancelBtn: { ...sheetStyles.button, ...sheetStyles.cancel },
+  cancelText: { ...sheetStyles.cancelText },
+  confirmBtn: { ...sheetStyles.button, ...sheetStyles.confirm },
+  confirmText: { ...sheetStyles.confirmText },
+  pressed: { opacity: 0.72 },
   disabled: { opacity: 0.55 },
 });

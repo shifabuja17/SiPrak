@@ -24,7 +24,6 @@ import MapView, {
   type Region,
 } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path, Circle as SvgCircle } from 'react-native-svg';
 
 import { FONT } from '@/constants/fonts';
 import { useAuth } from '@/context/AuthContext';
@@ -138,21 +137,6 @@ function LabChipStrip({
   );
 }
 
-/** Ikon roda gigi untuk tombol "Atur Lokasi". */
-function SettingsIcon() {
-  return (
-    <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
-      <SvgCircle cx={12} cy={12} r={3} stroke="#111014" strokeWidth={1.8} />
-      <Path
-        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
-        stroke="#111014"
-        strokeWidth={1.8}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
 
 /**
  * Google Maps di Android butuh API key yang ditanam saat build. Tanpa key, MapView
@@ -531,10 +515,13 @@ function LabMap() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Atur lokasi laboratorium"
-          onPress={() => router.navigate('/aslab/classes' as Href)}
+          onPress={() =>
+            // Selalu membuka tab Ruangan di Manajemen (penanda waktu memaksa tab berganti).
+            router.navigate({ pathname: '/aslab/classes', params: { tab: 'ruangan', at: String(Date.now()) } } as Href)
+          }
           style={({ pressed }) => [styles.fab, pressed && styles.pressed]}
         >
-          <SettingsIcon />
+          <FigmaIcon name="settingsBold" size={22} color="#8E8E93" />
         </Pressable>
       ) : null}
 

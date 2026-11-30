@@ -26,7 +26,7 @@ export function useSessionStats(
   const sessionKey = sessions.map((session) => session.id).join('|');
   const classKey = [...new Set(sessions.map((session) => session.classId).filter(Boolean))].join('|');
 
-  const [attendance, setAttendance] = useState<Record<string, { hadir: number; terlambat: number }>>({});
+  const [attendance, setAttendance] = useState<Record<string, { hadir: number; terlambat: number; izinManual: number }>>({});
   const [leaves, setLeaves] = useState<Record<string, number>>({});
   const [memberCounts, setMemberCounts] = useState<Record<string, number>>({});
 
@@ -38,13 +38,19 @@ export function useSessionStats(
         (snapshot) => {
           let hadir = 0;
           let terlambat = 0;
+          let izinManual = 0;
           for (const doc of snapshot.docs) {
             const data = doc.data();
             if (data.status === 'tidak_hadir') continue;
+            // Izin yang dicatat manual Asprak dihitung sebagai izin, bukan hadir.
+            if (data.status === 'izin') {
+              izinManual += 1;
+              continue;
+            }
             hadir += 1;
             if (data.isLate === true) terlambat += 1;
           }
-          setAttendance((previous) => ({ ...previous, [id]: { hadir, terlambat } }));
+          setAttendance((previous) => ({ ...previous, [id]: { hadir, terlambat, izinManual } }));
         },
         () => undefined,
       ),
@@ -91,7 +97,7 @@ export function useSessionStats(
         ...EMPTY,
         hadir: present?.hadir ?? 0,
         terlambat: present?.terlambat ?? 0,
-        izin: leaves[session.id] ?? 0,
+        izin: (leaves[session.id] ?? 0) + (present?.izinManual ?? 0),
         total: session.classId ? memberCounts[session.classId] ?? null : null,
       };
     }

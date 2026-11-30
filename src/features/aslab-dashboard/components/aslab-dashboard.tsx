@@ -29,6 +29,7 @@ import {
   StatusCount,
   type ChipSpec,
 } from './dashboard-ui';
+import { formatShortDayDate } from '@/utils/session-time';
 
 /**
  * Dashboard Aslab (FR-27–FR-30) sesuai Figma "BERANDA ASLAB":
@@ -52,11 +53,11 @@ const SESSION_CHIP: Record<DashSessionStatus, ChipSpec> = {
 };
 
 const FINE_CHIP: Record<FineStatus, ChipSpec> = {
-  unpaid: { label: 'BELUM DIBAYAR', bg: C.red, fg: C.white },
-  pending: { label: 'MENUNGGU', bg: C.yellow, fg: C.ink },
+  unpaid: { label: 'BELUM DIBAYAR', bg: C.accent, fg: C.white },
+  pending: { label: 'MENUNGGU', bg: C.yellow, fg: C.white },
   paid: { label: 'LUNAS', bg: C.green, fg: C.white },
   failed: { label: 'GAGAL', bg: C.red, fg: C.white },
-  expired: { label: 'KEDALUWARSA', bg: C.chipGrey, fg: C.muted, outline: true },
+  expired: { label: 'KEDALUWARSA', bg: C.red, fg: C.white },
   waived: { label: 'DIBEBASKAN', bg: C.chipGrey, fg: C.muted, outline: true },
 };
 
@@ -85,11 +86,9 @@ function sessionLine(session: DashSession | undefined): string {
   return `${day} · ${timeRange(session)}`;
 }
 
-/** "24, November 2026" (format sapaan pada desain). */
+/** "Sel, 1 Desember 2026" (tanggal di bawah sapaan). */
 function greetingDate(date: Date): string {
-  const day = date.toLocaleDateString('id-ID', { timeZone: TIME_ZONE, day: 'numeric' });
-  const monthYear = date.toLocaleDateString('id-ID', { timeZone: TIME_ZONE, month: 'long', year: 'numeric' });
-  return `${day}, ${monthYear}`;
+  return formatShortDayDate(date);
 }
 
 function rupiah(amount: number): string {

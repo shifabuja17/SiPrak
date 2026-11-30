@@ -80,8 +80,13 @@ export default function FilterDropdown({
   onChange,
   accessibilityLabel,
   menuMinWidth = MENU_MIN_WIDTH,
+  tint = ACCENT,
+  trailingIcon,
+  disabled = false,
+  minWidth,
 }: {
-  icon: ReactNode;
+  /** Ikon di kiri label (opsional). */
+  icon?: ReactNode;
   label: string;
   options: readonly FilterOption[];
   value: string;
@@ -89,6 +94,13 @@ export default function FilterDropdown({
   accessibilityLabel: string;
   /** Lebar minimum menu; perbesar untuk label panjang (mis. tanggal lengkap). */
   menuMinWidth?: number;
+  /** Warna garis tepi & teks tombol (bawaan oranye). */
+  tint?: string;
+  /** Ikon di kanan label, mis. panah dropdown. */
+  trailingIcon?: ReactNode;
+  disabled?: boolean;
+  /** Lebar minimum tombol, agar deretan tombol sejajar. */
+  minWidth?: number;
 }) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const triggerRef = useRef<HostInstance>(null);
@@ -122,14 +134,21 @@ export default function FilterDropdown({
         ref={triggerRef}
         accessibilityRole="button"
         accessibilityLabel={`${accessibilityLabel}: ${label}`}
-        accessibilityState={{ expanded: anchor !== null }}
+        accessibilityState={{ expanded: anchor !== null, disabled }}
+        disabled={disabled}
         onPress={open}
-        style={({ pressed }) => [styles.chip, (pressed || anchor) && styles.chipPressed]}
+        style={({ pressed }) => [
+          styles.chip,
+          tint !== ACCENT && { borderColor: tint },
+          minWidth !== undefined && { minWidth, justifyContent: 'space-between' },
+          (pressed || anchor) && (tint === ACCENT ? styles.chipPressed : styles.chipPressedNeutral),
+        ]}
       >
         {icon}
-        <Text style={styles.chipText} numberOfLines={1}>
+        <Text style={[styles.chipText, tint !== ACCENT && { color: tint }]} numberOfLines={1}>
           {label}
         </Text>
+        {trailingIcon}
       </Pressable>
 
       <Modal visible={anchor !== null} transparent animationType="fade" onRequestClose={close} statusBarTranslucent>
@@ -173,6 +192,8 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     borderWidth: 1,
     flexDirection: 'row',
+    // Menyusut (label terpotong "...") bila deretan filter tidak muat satu baris.
+    flexShrink: 1,
     gap: 5,
     height: 34,
     paddingHorizontal: 10,
@@ -180,8 +201,12 @@ const styles = StyleSheet.create({
   chipPressed: {
     backgroundColor: '#FDE3D3',
   },
+  chipPressedNeutral: {
+    backgroundColor: '#F2F2F7',
+  },
   chipText: {
     color: ACCENT,
+    flexShrink: 1,
     fontFamily: FONT.semibold,
     fontSize: 12.5,
     letterSpacing: -0.3,

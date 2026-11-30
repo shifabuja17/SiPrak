@@ -95,7 +95,7 @@ function mapAttendanceDoc(
 
     // Koreksi presensi oleh Asprak (FR-16).
     status:
-      data.status === 'hadir' || data.status === 'tidak_hadir'
+      data.status === 'hadir' || data.status === 'izin' || data.status === 'tidak_hadir'
         ? data.status
         : undefined,
     correctedAt: toDateOrNull(data.correctedAt),
@@ -107,7 +107,7 @@ function mapAttendanceDoc(
 export function isAttendancePresent(
   attendance: SessionAttendanceDoc | null | undefined,
 ): attendance is SessionAttendanceDoc {
-  return !!attendance && attendance.status !== 'tidak_hadir';
+  return !!attendance && attendance.status !== 'tidak_hadir' && attendance.status !== 'izin';
 }
 
 // ==========================================
@@ -170,6 +170,13 @@ async function resolveAttendanceWriteError(
     }
 
     const latestStatus = latestSession.data().status;
+    const latestEnd = latestSession.data().waktuSelesai?.toDate?.() as Date | undefined;
+
+    if (latestStatus === 'dibuka' && latestEnd && Date.now() >= latestEnd.getTime()) {
+      return new Error(
+        'Presensi gagal: jam sesi sudah berakhir, sesi ditutup otomatis.',
+      );
+    }
 
     if (latestStatus === 'ditutup') {
       return new Error(
@@ -184,7 +191,7 @@ async function resolveAttendanceWriteError(
     }
 
     return new Error(
-      'Presensi ditolak oleh aturan keamanan. Pastikan QR yang dipindai masih berlaku (asisten bisa memperbarui QR), kamu berada di dalam radius lokasi sesi, dan sesi masih dibuka.',
+      'Presensi ditolak oleh aturan keamanan. Pastikan QR yang dipindai masih berlaku (QR kedaluwarsa 10 menit setelah dibuat; minta asisten memperbarui QR), kamu berada di dalam radius lokasi sesi, dan sesi masih dibuka.',
     );
   } catch (checkError) {
     const checkCode = (checkError as { code?: string })?.code;

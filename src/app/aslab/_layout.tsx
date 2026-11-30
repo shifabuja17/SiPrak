@@ -14,8 +14,6 @@ export default function AslabNavigator() {
         <Stack.Screen name="class-detail/[classId]" />
         <Stack.Screen name="praktikan-insert" />
         <Stack.Screen name="asprak-insert" />
-        <Stack.Screen name="transfer-praktikan" />
-        <Stack.Screen name="transfer-asprak" />
       </Stack>
     </AslabRoleGuard>
   );

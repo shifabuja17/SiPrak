@@ -31,7 +31,7 @@ export function parseJam(raw: string): string | null {
   return TIME.test(value) ? value : null;
 }
 
-export const CLASS_BULK_REQUIRED_HEADERS: readonly string[] = ['kelas', 'ruangan'];
+export const CLASS_BULK_REQUIRED_HEADERS: readonly string[] = ['kelas', 'ruangan', 'hari', 'jamMulai', 'jamSelesai'];
 
 export function createClassBulkSchema(
   singkatan: string,
@@ -60,9 +60,9 @@ export function createClassBulkSchema(
       placeholder: rooms[0]?.nama ?? 'Lab B Informatika',
       validate: (value) => (findRoom(value) ? null : `Ruangan "${value}" tidak ditemukan.`),
     },
-    { key: 'hari', label: 'Hari', placeholder: 'Senin' },
-    { key: 'jamMulai', label: 'Jam Mulai', placeholder: '13:00' },
-    { key: 'jamSelesai', label: 'Jam Selesai', placeholder: '15:30' },
+    { key: 'hari', label: 'Hari', required: true, placeholder: 'Senin' },
+    { key: 'jamMulai', label: 'Jam Mulai', required: true, placeholder: '13:00' },
+    { key: 'jamSelesai', label: 'Jam Selesai', required: true, placeholder: '15:30' },
   ];
 
   return {
@@ -77,17 +77,16 @@ export function createClassBulkSchema(
       const hariRaw = (raw.hari ?? '').trim();
       const mulaiRaw = (raw.jamMulai ?? '').trim();
       const selesaiRaw = (raw.jamSelesai ?? '').trim();
+      // Jadwal tetap wajib (sama dengan form Tambah Kelas).
       let jadwal: BulkClassItem['jadwal'] = null;
-      if (hariRaw || mulaiRaw || selesaiRaw) {
-        const hari = parseHari(hariRaw);
-        const jamMulai = parseJam(mulaiRaw);
-        const jamSelesai = parseJam(selesaiRaw);
-        if (!hari) errors.push('Hari harus Senin–Minggu atau angka 1–7.');
-        if (!jamMulai) errors.push('Jam mulai harus HH:MM.');
-        if (!jamSelesai) errors.push('Jam selesai harus HH:MM.');
-        if (jamMulai && jamSelesai && jamSelesai <= jamMulai) errors.push('Jam selesai harus setelah jam mulai.');
-        if (hari && jamMulai && jamSelesai) jadwal = { hari, jamMulai, jamSelesai };
-      }
+      const hari = parseHari(hariRaw);
+      const jamMulai = parseJam(mulaiRaw);
+      const jamSelesai = parseJam(selesaiRaw);
+      if (!hari) errors.push('Hari wajib diisi: Senin–Minggu atau angka 1–7.');
+      if (!jamMulai) errors.push('Jam mulai wajib diisi (HH:MM).');
+      if (!jamSelesai) errors.push('Jam selesai wajib diisi (HH:MM).');
+      if (jamMulai && jamSelesai && jamSelesai <= jamMulai) errors.push('Jam selesai harus setelah jam mulai.');
+      if (hari && jamMulai && jamSelesai) jadwal = { hari, jamMulai, jamSelesai };
 
       if (errors.length > 0 || !room) return { data: null, errors };
       return { data: { kelas, labId: room.id, jadwal }, errors: [] };

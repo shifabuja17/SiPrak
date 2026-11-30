@@ -9,7 +9,12 @@ import {
 import { subscribeClassRoster } from '@/features/academic/services/roster-service';
 import { db } from '@/lib/firebase';
 
-export type CorrectableAttendanceStatus = 'hadir' | 'tidak_hadir';
+/** Status yang bisa diatur Asprak secara manual (mis. praktikan tidak bisa memindai QR). */
+export type CorrectableAttendanceStatus = 'hadir' | 'izin' | 'tidak_hadir';
+
+function readStatus(value: unknown): CorrectableAttendanceStatus {
+  return value === 'tidak_hadir' || value === 'izin' ? value : 'hadir';
+}
 
 export interface SessionAttendanceRecap {
   uid: string;
@@ -19,6 +24,8 @@ export interface SessionAttendanceRecap {
   statusPresensi: CorrectableAttendanceStatus | null;
   waktu: string | null;
   isLate: boolean;
+  /** Status terakhir diatur Asprak (bukan presensi QR praktikan). */
+  correctedByAsprak: boolean;
 }
 
 interface ClassMemberData {
@@ -33,6 +40,7 @@ interface AttendanceData {
   waktu: unknown;
   status: unknown;
   isLate: unknown;
+  correctedBy: unknown;
 }
 
 interface TimestampLike {
@@ -79,7 +87,7 @@ function formatAttendanceTime(value: unknown): string | null {
       minute: '2-digit',
       second: '2-digit',
       hour12: false,
-    }) + ' WIB'
+    }).replace(/\./g, ':') + ' WIB'
   );
 }
 
@@ -107,12 +115,7 @@ export function subscribeSessionAttendance(
     const recap: SessionAttendanceRecap[] = members.map((member) => {
       const attendance = attendanceMap.get(member.uid);
 
-      const statusPresensi: CorrectableAttendanceStatus | null =
-        attendance
-          ? attendance.status === 'tidak_hadir'
-            ? 'tidak_hadir'
-            : 'hadir'
-          : null;
+      const statusPresensi: CorrectableAttendanceStatus | null = attendance ? readStatus(attendance.status) : null;
 
       return {
         uid: member.uid,
@@ -126,6 +129,7 @@ export function subscribeSessionAttendance(
 
         // FR-17: membaca penanda keterlambatan.
         isLate: attendance?.isLate === true,
+        correctedByAsprak: Boolean(attendance?.correctedBy),
       };
     });
 
@@ -152,6 +156,7 @@ export function subscribeSessionAttendance(
           nama: String(data.nama ?? 'Tanpa Nama'),
           waktu: data.waktu,
           status: data.status,
+          correctedBy: data.correctedBy,
 
           // Mengambil isLate dari Firestore.
           isLate: data.isLate,
@@ -174,9 +179,9 @@ export function subscribeSessionAttendance(
 // ==========================================
 
 /**
- * Mengoreksi presensi dan membuat audit trail.
+ * Mengatur status kehadiran secara manual dan membuat audit trail.
  *
- * Jika status dikoreksi menjadi tidak_hadir:
+ * Jika status diatur menjadi tidak_hadir atau izin:
  * - Denda belum_dibayar dapat dibebaskan.
  * - Denda failed/gagal/expired/kedaluwarsa dapat dibebaskan.
  * - Denda pending tidak diubah.
@@ -251,9 +256,9 @@ export async function correctSessionAttendance({
 
     const attendanceSnapshot = await transaction.get(attendanceRef);
 
-    // Denda hanya perlu dibaca ketika target koreksi tidak hadir.
+    // Denda hanya perlu dibaca ketika status baru bukan hadir.
     const fineSnapshot =
-      targetStatus === 'tidak_hadir'
+      targetStatus !== 'hadir'
         ? await transaction.get(fineRef)
         : null;
 
@@ -266,10 +271,7 @@ export async function correctSessionAttendance({
     if (attendanceSnapshot.exists()) {
       const currentData = attendanceSnapshot.data();
 
-      previousStatus =
-        currentData.status === 'tidak_hadir'
-          ? 'tidak_hadir'
-          : 'hadir';
+      previousStatus = readStatus(currentData.status);
 
       if (previousStatus === targetStatus) {
         throw new Error('Status presensi sudah sesuai.');
@@ -286,17 +288,15 @@ export async function correctSessionAttendance({
       // Dokumen belum ada berarti sebelumnya Tidak Hadir.
       previousStatus = 'tidak_hadir';
 
-      if (targetStatus !== 'hadir') {
-        throw new Error(
-          'Peserta tanpa dokumen presensi hanya dapat dikoreksi menjadi Hadir.',
-        );
+      if (targetStatus === 'tidak_hadir') {
+        throw new Error('Status presensi sudah sesuai.');
       }
 
       // Tidak membuat koordinat, jarak, atau waktu presensi palsu.
       transaction.set(attendanceRef, {
         uid: normalizedUid,
         nama: normalizedNama,
-        status: 'hadir',
+        status: targetStatus,
         correctedAt: serverTimestamp(),
         correctedBy: normalizedCorrectedBy,
         correctionReason: normalizedReason,
@@ -309,7 +309,7 @@ export async function correctSessionAttendance({
     // --------------------------------------
 
     if (
-      targetStatus === 'tidak_hadir' &&
+      targetStatus !== 'hadir' &&
       fineSnapshot?.exists()
     ) {
       const fine = fineSnapshot.data();
@@ -333,7 +333,8 @@ export async function correctSessionAttendance({
       if (WAIVABLE_FINE_STATUSES.includes(currentFineStatus)) {
         transaction.update(fineRef, {
           status: 'dibebaskan',
-          waiverReason: 'presensi_dikoreksi_tidak_hadir',
+          waiverReason:
+            targetStatus === 'izin' ? 'presensi_dikoreksi_izin' : 'presensi_dikoreksi_tidak_hadir',
           waivedBy: normalizedCorrectedBy,
           waivedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),

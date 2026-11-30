@@ -129,6 +129,16 @@ export function jadwalLabel(jadwal: Jadwal | null): string {
   return `${HARI_LABEL[jadwal.hari]}, ${jadwal.jamMulai} - ${jadwal.jamSelesai} WIB`;
 }
 
+/**
+ * Kunci filter mata kuliah dari kode kelas: "PPK-D1" -> "PPK", "SO-E2" -> "SO".
+ * Dipakai filter "Kelas" supaya pilihannya per mata kuliah, bukan per kelas.
+ */
+export function courseKeyFromCode(kode: string | null | undefined): string | null {
+  const clean = (kode ?? '').trim();
+  if (!clean) return null;
+  return clean.replace(/-[^-]+$/, '').toUpperCase() || clean.toUpperCase();
+}
+
 /** ID dokumen keanggotaan `{classId}_{uid}`. */
 export function classMemberId(classId: string, userId: string): string {
   return `${classId}_${userId}`;

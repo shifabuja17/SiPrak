@@ -18,6 +18,7 @@ import {
 import { setQrTokenInTransaction } from '@/features/attendance-qr/qr-token';
 import { db } from '@/lib/firebase';
 
+import { AUTO_CLOSED_BY, isSessionOverdue, sessionOpenBlockReason } from '../session-timing';
 import { classDisplayName, mapClass, mapMataKuliah, mapRoom, mapSession, meetingTitle, sessionId as buildSessionId } from '../mappers';
 import { COLLECTIONS, type Jadwal, type Session } from '../types';
 import { chunk } from './class-service';
@@ -250,37 +251,76 @@ export async function updateSession(id: string, input: SessionUpdateInput): Prom
   };
 }
 
+function isPermissionDenied(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code;
+  return code === 'permission-denied' || code === 'firestore/permission-denied';
+}
+
 /**
  * Membuka sesi: kebijakan toleransi & denda mata kuliah dibekukan ke sesi,
- * token QR baru dibuat, dan pembuka dicatat.
+ * token QR baru dibuat, dan pembuka dicatat. Hanya bisa antara jam mulai dan jam
+ * selesai sesi (diperiksa juga oleh rules dengan jam server).
  */
 export async function openSession(id: string, openedBy: string, catatan?: string): Promise<void> {
   const sessionRef = doc(db, COLLECTIONS.sessions, id);
-  await runTransaction(db, async (tx) => {
-    const sessionSnap = await tx.get(sessionRef);
-    if (!sessionSnap.exists()) throw new Error('Sesi tidak ditemukan.');
-    const session = mapSession(sessionSnap.id, sessionSnap.data());
-    if (session.status !== 'dijadwalkan') throw new Error('Hanya sesi yang belum dibuka yang dapat dimulai.');
+  try {
+    await runTransaction(db, async (tx) => {
+      const sessionSnap = await tx.get(sessionRef);
+      if (!sessionSnap.exists()) throw new Error('Sesi tidak ditemukan.');
+      const session = mapSession(sessionSnap.id, sessionSnap.data());
+      if (session.status !== 'dijadwalkan') throw new Error('Hanya sesi yang belum dibuka yang dapat dimulai.');
+      const blocked = sessionOpenBlockReason(session);
+      if (blocked) throw new Error(blocked);
 
-    const classSnap = await tx.get(doc(db, COLLECTIONS.classes, session.classId));
-    if (!classSnap.exists()) throw new Error('Kelas sesi ini tidak ditemukan.');
-    const kelas = mapClass(classSnap.id, classSnap.data());
-    const mkSnap = await tx.get(doc(db, COLLECTIONS.mataKuliah, kelas.mataKuliahId));
-    const mk = mkSnap.exists() ? mapMataKuliah(mkSnap.id, mkSnap.data()) : null;
-    if (mk?.gracePeriodMenit == null || mk.nominalDenda == null) {
-      throw new Error('Aslab belum mengatur toleransi keterlambatan & denda untuk mata kuliah ini.');
+      const classSnap = await tx.get(doc(db, COLLECTIONS.classes, session.classId));
+      if (!classSnap.exists()) throw new Error('Kelas sesi ini tidak ditemukan.');
+      const kelas = mapClass(classSnap.id, classSnap.data());
+      const mkSnap = await tx.get(doc(db, COLLECTIONS.mataKuliah, kelas.mataKuliahId));
+      const mk = mkSnap.exists() ? mapMataKuliah(mkSnap.id, mkSnap.data()) : null;
+      if (mk?.gracePeriodMenit == null || mk.nominalDenda == null) {
+        throw new Error('Aslab belum mengatur toleransi keterlambatan & denda untuk mata kuliah ini.');
+      }
+
+      tx.update(sessionRef, {
+        status: 'dibuka',
+        gracePeriodMenit: mk.gracePeriodMenit,
+        nominalDenda: mk.nominalDenda,
+        openedAt: serverTimestamp(),
+        openedBy,
+        ...(catatan !== undefined ? { catatan: catatan.trim() } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      setQrTokenInTransaction(tx, id);
+    });
+  } catch (error) {
+    if (isPermissionDenied(error)) {
+      throw new Error(
+        'Sesi ditolak dibuka. Pastikan sekarang sudah masuk jam sesi dan belum lewat jam selesainya (menurut jam server), lalu coba lagi.',
+      );
     }
+    throw error;
+  }
+}
 
-    tx.update(sessionRef, {
-      status: 'dibuka',
-      gracePeriodMenit: mk.gracePeriodMenit,
-      nominalDenda: mk.nominalDenda,
-      openedAt: serverTimestamp(),
-      openedBy,
-      ...(catatan !== undefined ? { catatan: catatan.trim() } : {}),
+/**
+ * Menutup otomatis sesi yang masih dibuka setelah jam selesainya. Boleh dijalankan
+ * Asprak, Aslab, maupun Praktikan kelas itu (rules hanya mengizinkan bila waktunya
+ * memang sudah lewat). Mengembalikan false bila sesi sudah ditutup lebih dulu.
+ */
+export async function autoCloseSession(id: string): Promise<boolean> {
+  const ref = doc(db, COLLECTIONS.sessions, id);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return false;
+    const session = mapSession(snap.id, snap.data());
+    if (!isSessionOverdue(session)) return false;
+    tx.update(ref, {
+      status: 'ditutup',
+      closedAt: serverTimestamp(),
+      closedBy: AUTO_CLOSED_BY,
       updatedAt: serverTimestamp(),
     });
-    setQrTokenInTransaction(tx, id);
+    return true;
   });
 }
 

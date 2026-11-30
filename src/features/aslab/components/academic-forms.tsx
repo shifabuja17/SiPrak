@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import Dropdown from '@/components/common/Dropdown';
+import { FigmaIcon } from '@/components/common/FigmaIcon';
+import { TimeField } from '@/components/common/time-picker';
 import { FONT } from '@/constants/fonts';
 import type { ClassInput } from '@/features/academic/services/class-service';
 import type { LatePolicyInput, RoomInput } from '@/features/academic/services/catalog-service';
 import { HARI_LABEL, type Jadwal, type MataKuliah, type PracticumClass, type Room } from '@/features/academic/types';
+import { ActionSquare } from '@/features/assistant/components/asprak-ui';
 import { UI } from '@/features/praktikan/ui/praktikan-ui';
 
 import { parseNumericString } from '../utils/laboratory-form';
-import FormSheet, { ChoiceChips, FieldCol, FieldError, FieldHint, FieldInput, FieldLabel, FieldRow } from './form-sheet';
+import FormSheet, { FieldCol, FieldError, FieldHint, FieldInput, FieldLabel, FieldRow } from './form-sheet';
 import LabLocationPickerModal from './lab-location-picker-modal';
 
 type Errors = Record<string, string>;
@@ -26,6 +29,7 @@ export function RoomFormModal({
   submitError,
   onClose,
   onSubmit,
+  onDelete,
 }: {
   visible: boolean;
   /** null = tambah ruangan baru. */
@@ -34,6 +38,8 @@ export function RoomFormModal({
   submitError: string;
   onClose: () => void;
   onSubmit: (input: RoomInput) => void;
+  /** Tombol hapus bulat merah di kanan atas (hanya saat mengedit). */
+  onDelete?: () => void;
 }) {
   const [nama, setNama] = useState('');
   const [lokasi, setLokasi] = useState('');
@@ -72,12 +78,24 @@ export function RoomFormModal({
     <FormSheet
       visible={visible}
       title={room ? 'Edit Ruangan' : 'Tambah Ruangan'}
-      subtitle="Ruangan menentukan titik dan radius presensi semua kelas yang memakainya."
       saving={saving}
       submitError={submitError}
       submitLabel={room ? 'Simpan Perubahan' : 'Simpan Ruangan'}
       onClose={onClose}
       onSubmit={submit}
+      headerAction={
+        room && onDelete ? (
+          <ActionSquare
+            icon="deleteBold"
+            label={`Hapus ruangan ${room.nama}`}
+            color={UI.danger}
+            size={34}
+            round
+            disabled={saving}
+            onPress={onDelete}
+          />
+        ) : null
+      }
       overlay={
         <LabLocationPickerModal
           visible={picker}
@@ -101,15 +119,6 @@ export function RoomFormModal({
       <FieldLabel label="Keterangan Lokasi" />
       <FieldInput value={lokasi} onChangeText={setLokasi} placeholder="Contoh: Gedung E Lantai 2, FSM UNDIP" editable={!saving} />
 
-      <Pressable
-        accessibilityRole="button"
-        disabled={saving}
-        onPress={() => setPicker(true)}
-        style={({ pressed }) => [styles.mapButton, pressed && styles.pressed]}
-      >
-        <Text style={styles.mapButtonText}>Pilih Titik di Peta</Text>
-      </Pressable>
-
       <FieldRow>
         <FieldCol>
           <FieldLabel label="Latitude" required />
@@ -118,7 +127,27 @@ export function RoomFormModal({
         </FieldCol>
         <FieldCol>
           <FieldLabel label="Longitude" required />
-          <FieldInput value={lng} onChangeText={setLng} placeholder="110.4407656" keyboardType={DECIMAL} editable={!saving} error={errors.lng} />
+          {/* Tombol kotak setinggi kolom isian: pilih titik & radius di peta. */}
+          <View style={styles.inputWithButton}>
+            <FieldInput
+              value={lng}
+              onChangeText={setLng}
+              placeholder="110.4407656"
+              keyboardType={DECIMAL}
+              editable={!saving}
+              error={errors.lng}
+              style={styles.flexInput}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Pilih titik di peta"
+              disabled={saving}
+              onPress={() => setPicker(true)}
+              style={({ pressed }) => [styles.gpsButton, pressed && styles.pressed]}
+            >
+              <FigmaIcon name="gpsBold" size={22} color="#FFFFFF" />
+            </Pressable>
+          </View>
           <FieldError message={errors.lng} />
         </FieldCol>
       </FieldRow>
@@ -134,7 +163,7 @@ export function RoomFormModal({
 // KELAS
 // ==========================================
 
-const HARI_OPTIONS = [1, 2, 3, 4, 5, 6, 7].map((hari) => ({ value: hari, label: HARI_LABEL[hari] }));
+const HARI_OPTIONS = [1, 2, 3, 4, 5, 6, 7].map((hari) => ({ value: String(hari), label: HARI_LABEL[hari] }));
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** "730" / "7.30" / "07:30" -> "07:30". */
@@ -155,6 +184,7 @@ export function ClassFormModal({
   submitError,
   onClose,
   onSubmit,
+  onBulk,
 }: {
   visible: boolean;
   /** null = kelas baru. Saat edit, hanya ruangan & jadwal yang bisa diubah. */
@@ -166,6 +196,8 @@ export function ClassFormModal({
   submitError: string;
   onClose: () => void;
   onSubmit: (input: ClassInput) => void;
+  /** Tombol Bulk di pojok kanan atas saat menambah kelas baru. */
+  onBulk?: () => void;
 }) {
   const editing = kelas !== null;
   const [periode, setPeriode] = useState('');
@@ -201,17 +233,14 @@ export function ClassFormModal({
     else if (!mk.singkatan) next.mk = 'Mata kuliah ini belum punya singkatan untuk kode kelas.';
     if (!/^[A-Za-z]\d{1,2}$/.test(namaKelas.trim())) next.kelas = 'Huruf + angka, mis. D1 atau E2.';
     if (!labId) next.labId = 'Pilih ruangan.';
-    const anyJadwal = hari !== null || jamMulai.trim() || jamSelesai.trim();
-    let jadwal: Jadwal | null = null;
-    if (anyJadwal) {
-      if (hari === null) next.hari = 'Pilih hari.';
-      if (!TIME.test(mulai)) next.jamMulai = 'Format HH:MM.';
-      if (!TIME.test(selesai)) next.jamSelesai = 'Format HH:MM.';
-      else if (TIME.test(mulai) && selesai <= mulai) next.jamSelesai = 'Harus setelah jam mulai.';
-      if (hari !== null) jadwal = { hari, jamMulai: mulai, jamSelesai: selesai };
-    }
+    // Jadwal tetap wajib: hari, jam mulai, dan jam selesai.
+    if (hari === null) next.hari = 'Pilih hari.';
+    if (!TIME.test(mulai)) next.jamMulai = 'Pilih jam mulai.';
+    if (!TIME.test(selesai)) next.jamSelesai = 'Pilih jam selesai.';
+    else if (TIME.test(mulai) && selesai <= mulai) next.jamSelesai = 'Harus setelah jam mulai.';
     setErrors(next);
-    if (Object.keys(next).length > 0 || !mk) return;
+    if (Object.keys(next).length > 0 || !mk || hari === null) return;
+    const jadwal: Jadwal = { hari, jamMulai: mulai, jamSelesai: selesai };
     onSubmit({ periode, mataKuliahId: mk.kode, kelas: namaKelas, singkatan: mk.singkatan, labId, jadwal });
   }
 
@@ -219,16 +248,24 @@ export function ClassFormModal({
     <FormSheet
       visible={visible}
       title={editing ? `Edit ${kelas.kode}` : 'Tambah Kelas'}
-      subtitle={
-        editing
-          ? 'Pindahkan ruangan atau jadwal tetap. Sesi yang sudah dibuat tidak ikut berubah.'
-          : 'Satu kelas punya satu jadwal tetap per pekan.'
-      }
       saving={saving}
       submitError={submitError}
       submitLabel={editing ? 'Simpan Perubahan' : 'Simpan Kelas'}
       onClose={onClose}
       onSubmit={submit}
+      headerAction={
+        !editing && onBulk ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Bulk insert kelas"
+            disabled={saving}
+            onPress={onBulk}
+            style={({ pressed }) => [styles.bulkButton, pressed && styles.bulkPressed]}
+          >
+            <Text style={styles.bulkText}>Bulk</Text>
+          </Pressable>
+        ) : null
+      }
     >
       {!editing ? (
         <>
@@ -275,23 +312,45 @@ export function ClassFormModal({
       />
       <FieldError message={errors.labId} />
 
-      <FieldLabel label="Hari" />
-      <ChoiceChips options={HARI_OPTIONS} value={hari} onChange={setHari} disabled={saving} />
+      <FieldLabel label="Hari" required />
+      <Dropdown
+        value={hari === null ? '' : String(hari)}
+        onChange={(value) => setHari(Number(value))}
+        options={HARI_OPTIONS}
+        placeholder="Pilih hari"
+        accessibilityLabel="Hari"
+        disabled={saving}
+      />
       <FieldError message={errors.hari} />
 
       <FieldRow>
         <FieldCol>
-          <FieldLabel label="Jam Mulai" />
-          <FieldInput value={jamMulai} onChangeText={setJamMulai} placeholder="13:00" keyboardType={DECIMAL} maxLength={5} editable={!saving} error={errors.jamMulai} />
+          <FieldLabel label="Jam Mulai" required />
+          <TimeField
+            value={jamMulai}
+            onChange={setJamMulai}
+            placeholder="Pilih jam"
+            title="Jam Mulai"
+            accessibilityLabel="Jam mulai"
+            disabled={saving}
+            error={Boolean(errors.jamMulai)}
+          />
           <FieldError message={errors.jamMulai} />
         </FieldCol>
         <FieldCol>
-          <FieldLabel label="Jam Selesai" />
-          <FieldInput value={jamSelesai} onChangeText={setJamSelesai} placeholder="15:30" keyboardType={DECIMAL} maxLength={5} editable={!saving} error={errors.jamSelesai} />
+          <FieldLabel label="Jam Selesai" required />
+          <TimeField
+            value={jamSelesai}
+            onChange={setJamSelesai}
+            placeholder="Pilih jam"
+            title="Jam Selesai"
+            accessibilityLabel="Jam selesai"
+            disabled={saving}
+            error={Boolean(errors.jamSelesai)}
+          />
           <FieldError message={errors.jamSelesai} />
         </FieldCol>
       </FieldRow>
-      <FieldHint>Kosongkan hari dan jam bila jadwal belum ditentukan.</FieldHint>
     </FormSheet>
   );
 }
@@ -341,11 +400,7 @@ export function LatePolicyFormModal({
     <FormSheet
       visible={visible}
       title="Toleransi & Denda"
-      subtitle={
-        mataKuliah
-          ? `${mataKuliah.nama}. Berlaku untuk sesi yang dibuka setelah disimpan; sesi yang sudah dibuka tetap memakai nilai lama.`
-          : undefined
-      }
+      subtitle={mataKuliah?.nama}
       saving={saving}
       submitError={submitError}
       submitLabel="Simpan Kebijakan"
@@ -355,7 +410,6 @@ export function LatePolicyFormModal({
       <FieldLabel label="Toleransi Keterlambatan (menit)" required />
       <FieldInput value={grace} onChangeText={setGrace} placeholder="15" keyboardType="number-pad" editable={!saving} error={errors.grace} />
       <FieldError message={errors.grace} />
-      <FieldHint>Praktikan yang presensi lewat dari waktu mulai + toleransi dianggap terlambat.</FieldHint>
 
       <FieldLabel label="Nominal Denda (Rp)" required />
       <FieldInput value={nominal} onChangeText={setNominal} placeholder="5000" keyboardType="number-pad" editable={!saving} error={errors.nominal} />
@@ -365,17 +419,26 @@ export function LatePolicyFormModal({
 }
 
 const styles = StyleSheet.create({
-  mapButton: {
+  bulkButton: {
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    backgroundColor: UI.soft,
-    borderColor: UI.ink,
-    borderRadius: 999,
+    borderColor: UI.accent,
+    borderRadius: 15,
     borderWidth: 1,
-    marginTop: 12,
+    height: 30,
+    justifyContent: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 7,
   },
-  mapButtonText: { fontFamily: FONT.bold, color: UI.ink, fontSize: 12 },
+  bulkPressed: { backgroundColor: '#FDE3D3' },
+  bulkText: { color: UI.accent, fontFamily: FONT.semibold, fontSize: 12.5 },
+  inputWithButton: { alignItems: 'center', flexDirection: 'row', gap: 6 },
+  flexInput: { flex: 1 },
+  gpsButton: {
+    alignItems: 'center',
+    backgroundColor: UI.accent,
+    borderRadius: 11,
+    height: 46,
+    justifyContent: 'center',
+    width: 46,
+  },
   pressed: { opacity: 0.72 },
 });

@@ -25,11 +25,12 @@ const FLOWERS_IMAGE = require('../../../../assets/icons/figma/FLOWERS.png');
 const HEXAGONS_IMAGE = require('../../../../assets/icons/figma/HEXAGONS.png');
 const RECTANGLES_IMAGE = require('../../../../assets/icons/figma/RECTANGLES.png');
 const CIRCLES_IMAGE = require('../../../../assets/icons/figma/CIRCLES.png');
+const THREE_CIRCLES_IMAGE = require('../../../../assets/icons/figma/3 CIRCLES.png');
 
 /** Rasio HEXAGONS.png (2175 x 580). */
 const HEXAGONS_RATIO = 580 / 2175;
 
-export type HeaderArt = 'flowers' | 'hexagons' | 'rectangles' | 'circles';
+export type HeaderArt = 'flowers' | 'hexagons' | 'rectangles' | 'circles' | 'threeCircles';
 
 /** Tinggi header sebenarnya di perangkat (desain + selisih status bar). */
 export function useArtHeaderHeight(): number {
@@ -38,6 +39,11 @@ export function useArtHeaderHeight(): number {
 }
 
 function artFrame(art: HeaderArt, width: number, shift: number) {
+  if (art === 'threeCircles') {
+    // Tiga lingkaran selebar layar (rasio 2:1), pusatnya tepat di tepi bawah header.
+    const height = width / 2;
+    return { image: THREE_CIRCLES_IMAGE, left: 0, top: ART_HEADER_HEIGHT + shift - height / 2, width, height };
+  }
   if (art === 'circles') {
     // Lingkaran selebar layar, pusatnya 148pt dari atas (sedikit di bawah tepi header).
     const size = width * 1.015;

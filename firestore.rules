@@ -184,6 +184,13 @@ service cloud.firestore {
           && request.resource.data.openedAt == request.time
           && request.resource.data.openedBy == request.auth.uid
           && !changed().hasAny(['closedAt', 'closedBy'])
+          // Hanya bisa dibuka di dalam jam sesi (toleransi 1 menit untuk selisih jam perangkat).
+          && resource.data.get('waktuMulai', null) is timestamp
+          && request.time >= resource.data.waktuMulai - duration.value(1, 'm')
+          && (
+            !(resource.data.get('waktuSelesai', null) is timestamp)
+            || request.time < resource.data.waktuSelesai
+          )
         ) || (
           previousStatus == 'dibuka' && nextStatus == 'ditutup'
           && request.resource.data.closedAt == request.time
@@ -193,6 +200,21 @@ service cloud.firestore {
           previousStatus == nextStatus
           && !changed().hasAny(['gracePeriodMenit', 'nominalDenda', 'openedAt', 'openedBy', 'closedAt', 'closedBy'])
         );
+    }
+
+    // Penutupan otomatis sesi yang melewati jam selesai. Boleh dilakukan siapa pun yang
+    // terkait kelas (Asprak, Aslab, atau Praktikan yang aplikasinya sedang terbuka),
+    // tetapi hanya mengubah status menjadi ditutup dengan closedBy 'otomatis'.
+    function validAutoCloseUpdate() {
+      return (canManageClass(resource.data.get('classId', '')) || isPraktikanOfClass(resource.data.get('classId', '')))
+        && resource.data.get('status', '') == 'dibuka'
+        && request.resource.data.get('status', '') == 'ditutup'
+        && resource.data.get('waktuSelesai', null) is timestamp
+        && request.time >= resource.data.waktuSelesai
+        && changed().hasOnly(['status', 'closedAt', 'closedBy', 'updatedAt'])
+        && request.resource.data.closedAt == request.time
+        && request.resource.data.closedBy == 'otomatis'
+        && (!changed().hasAny(['updatedAt']) || request.resource.data.updatedAt == request.time);
     }
 
     // Praktikan hanya boleh menandai sesi memiliki presensi ketika
@@ -328,7 +350,7 @@ service cloud.firestore {
           isWaivableFineStatus(get(path).data.get('status', ''))
           && existsAfter(path)
           && getAfter(path).data.status == 'dibebaskan'
-          && getAfter(path).data.waiverReason == 'presensi_dikoreksi_tidak_hadir'
+          && getAfter(path).data.waiverReason in ['presensi_dikoreksi_tidak_hadir', 'presensi_dikoreksi_izin']
           && getAfter(path).data.waivedBy == request.auth.uid
         );
     }
@@ -474,7 +496,7 @@ service cloud.firestore {
             || !changed().hasAny(['materi', 'waktuMulai', 'waktuSelesai', 'labId'])
           )
           && (!changed().hasAny(['labId']) || exists(roomPath(request.resource.data.labId)))
-        ) || validAttendanceFlagUpdate(sessionId);
+        ) || validAttendanceFlagUpdate(sessionId) || validAutoCloseUpdate();
 
       allow delete: if canManageClass(resource.data.get('classId', ''))
         && resource.data.get('status', '') == 'dijadwalkan'
@@ -486,7 +508,15 @@ service cloud.firestore {
       // ========================================
 
       match /private/{docId} {
-        allow read, write: if canManageClass(sessionClassId(sessionId));
+        allow read, delete: if canManageClass(sessionClassId(sessionId));
+        // Token QR: createdAt wajib waktu server agar masa berlaku 10 menit tidak bisa diakali.
+        allow create, update: if canManageClass(sessionClassId(sessionId))
+          && (docId != 'qr' || (
+            request.resource.data.keys().hasOnly(['token', 'createdAt'])
+            && request.resource.data.token is string
+            && request.resource.data.token.size() >= 32
+            && request.resource.data.createdAt == request.time
+          ));
       }
 
       // ========================================
@@ -501,6 +531,11 @@ service cloud.firestore {
           isOwner(uid)
           && isPraktikanOfClass(sessionClassId(sessionId))
           && sessionDoc(sessionId).status == 'dibuka'
+          // Presensi ditolak setelah jam selesai sesi (sesi lalu ditutup otomatis).
+          && (
+            !(sessionDoc(sessionId).get('waktuSelesai', null) is timestamp)
+            || request.time < sessionDoc(sessionId).waktuSelesai
+          )
           && getAfter(sessionPath(sessionId)).data.hasAttendance == true
           && !hasApprovedLeave(sessionId, uid)
 
@@ -516,6 +551,9 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/sessions/$(sessionId)/private/qr)
           && request.resource.data.qrToken
             == get(/databases/$(database)/documents/sessions/$(sessionId)/private/qr).data.token
+          // QR berlaku 10 menit sejak dibuat / diperbarui (QR_TTL_MINUTES di qr-token.ts).
+          && request.time < get(/databases/$(database)/documents/sessions/$(sessionId)/private/qr).data.createdAt
+            + duration.value(10, 'm')
 
           && request.resource.data.uid == uid
           && request.resource.data.nama is string
@@ -545,7 +583,7 @@ service cloud.firestore {
           // Jika terlambat, denda wajib ikut dibuat.
           && (!request.resource.data.isLate || fineMatchesAttendanceAfter(sessionId, uid))
         ) || (
-          // Dibuat Asisten saat mengoreksi peserta menjadi Hadir.
+          // Dibuat Asisten saat mengatur peserta (belum presensi) menjadi Hadir / Izin.
           canManageClass(sessionClassId(sessionId))
           && sessionDoc(sessionId).status in ['dibuka', 'ditutup']
           && !hasApprovedLeave(sessionId, uid)
@@ -557,7 +595,7 @@ service cloud.firestore {
           ])
           && request.resource.data.uid == uid
           && request.resource.data.nama is string
-          && request.resource.data.status == 'hadir'
+          && request.resource.data.status in ['hadir', 'izin']
           && request.resource.data.correctedAt == request.time
           && request.resource.data.correctedBy == request.auth.uid
           && request.resource.data.correctionReason is string
@@ -565,7 +603,7 @@ service cloud.firestore {
           && request.resource.data.correctionReason.size() <= 300
           && validAttendanceAuditAfter(
             sessionId, uid, request.resource.data.lastAuditId,
-            'tidak_hadir', 'hadir', request.resource.data.correctionReason
+            'tidak_hadir', request.resource.data.status, request.resource.data.correctionReason
           )
         );
 
@@ -574,7 +612,7 @@ service cloud.firestore {
           && sessionDoc(sessionId).status in ['dibuka', 'ditutup']
           && !hasApprovedLeave(sessionId, uid)
           && changed().hasOnly(['status', 'correctedAt', 'correctedBy', 'correctionReason', 'lastAuditId'])
-          && request.resource.data.status in ['hadir', 'tidak_hadir']
+          && request.resource.data.status in ['hadir', 'izin', 'tidak_hadir']
           && request.resource.data.status != resource.data.get('status', 'hadir')
           && request.resource.data.correctedAt == request.time
           && request.resource.data.correctedBy == request.auth.uid
@@ -587,7 +625,7 @@ service cloud.firestore {
             request.resource.data.correctionReason
           )
           && (
-            request.resource.data.status != 'tidak_hadir'
+            request.resource.data.status == 'hadir'
             || fineWaiverSatisfiedAfterAttendance(sessionId, uid)
           );
 
@@ -599,8 +637,8 @@ service cloud.firestore {
           allow create: if canManageClass(sessionClassId(sessionId))
             && request.resource.data.keys().hasOnly(['previousStatus', 'newStatus', 'reason', 'changedBy', 'changedAt'])
             && request.resource.data.keys().hasAll(['previousStatus', 'newStatus', 'reason', 'changedBy', 'changedAt'])
-            && request.resource.data.previousStatus in ['hadir', 'tidak_hadir']
-            && request.resource.data.newStatus in ['hadir', 'tidak_hadir']
+            && request.resource.data.previousStatus in ['hadir', 'izin', 'tidak_hadir']
+            && request.resource.data.newStatus in ['hadir', 'izin', 'tidak_hadir']
             && request.resource.data.previousStatus != request.resource.data.newStatus
             && request.resource.data.reason is string
             && request.resource.data.reason.size() >= 5
@@ -714,12 +752,13 @@ service cloud.firestore {
             && getAfter(leaveRequestDocPath(resource.data.sessionId, resource.data.userId)).data.reviewedBy == request.auth.uid
             && request.resource.data.leaveRequestId == resource.data.sessionId + '_' + resource.data.userId
           ) || (
-            // Karena presensi dikoreksi menjadi tidak hadir.
-            request.resource.data.waiverReason == 'presensi_dikoreksi_tidak_hadir'
+            // Karena presensi diatur Asisten menjadi tidak hadir / izin.
+            request.resource.data.waiverReason in ['presensi_dikoreksi_tidak_hadir', 'presensi_dikoreksi_izin']
             && !changed().hasAny(['leaveRequestId'])
             && exists(attendanceDocPath(resource.data.sessionId, resource.data.userId))
-            && get(attendanceDocPath(resource.data.sessionId, resource.data.userId)).data.get('status', 'hadir') != 'tidak_hadir'
-            && getAfter(attendanceDocPath(resource.data.sessionId, resource.data.userId)).data.status == 'tidak_hadir'
+            && get(attendanceDocPath(resource.data.sessionId, resource.data.userId)).data.get('status', 'hadir') == 'hadir'
+            && getAfter(attendanceDocPath(resource.data.sessionId, resource.data.userId)).data.status
+              == (request.resource.data.waiverReason == 'presensi_dikoreksi_izin' ? 'izin' : 'tidak_hadir')
             && getAfter(attendanceDocPath(resource.data.sessionId, resource.data.userId)).data.correctedBy == request.auth.uid
           )
         );
@@ -754,6 +793,36 @@ service cloud.firestore {
         && changed().hasOnly(['tokens'])
         && request.resource.data.tokens.size() <= resource.data.tokens.size()
       );
+
+      allow delete: if false;
+    }
+
+    // ==========================================
+    // RIWAYAT NOTIFIKASI
+    // Ditulis Asisten bersamaan dengan push (sesi dibuka, jadwal berubah, keputusan izin).
+    // Pemilik hanya bisa membaca & menandai sudah dibaca.
+    // ==========================================
+
+    match /notifications/{notificationId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isAsisten()
+        && request.resource.data.keys().hasOnly(['userId', 'type', 'title', 'body', 'data', 'read', 'createdAt'])
+        && request.resource.data.keys().hasAll(['userId', 'type', 'title', 'body', 'data', 'read', 'createdAt'])
+        && request.resource.data.userId is string
+        && request.resource.data.type in ['session_opened', 'schedule_changed', 'leave_accepted', 'leave_rejected']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 120
+        && request.resource.data.body is string
+        && request.resource.data.body.size() <= 500
+        && request.resource.data.data is map
+        && request.resource.data.read == false
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && changed().hasOnly(['read'])
+        && request.resource.data.read == true;
 
       allow delete: if false;
     }

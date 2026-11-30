@@ -1,9 +1,18 @@
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import { useRef, useState } from 'react';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type HostInstance,
+} from 'react-native';
 
+import { FigmaIcon } from '@/components/common/FigmaIcon';
+import { BORDER_COLOR, CARD_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
-import { BORDER_COLOR } from '@/constants/colors';
 
 export interface DropdownOption {
   value: string;
@@ -12,37 +21,31 @@ export interface DropdownOption {
   detail?: string;
 }
 
-function Chevron({ open }: { open: boolean }) {
-  return (
-    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-      <Path
-        d={open ? 'M6 15L12 9L18 15' : 'M6 9L12 15L18 9'}
-        stroke="#111014"
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
+const C = {
+  ink: '#000000',
+  accent: '#F47321',
+  muted: '#8E8E93',
+};
 
-function Check() {
-  return (
-    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M5 12.5L10 17.5L19 7"
-        stroke="#F47321"
-        strokeWidth={2.4}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
+/** Tinggi maksimum menu; pilihan yang lebih banyak bisa digulir. */
+const MENU_MAX_HEIGHT = 280;
+const SCREEN_MARGIN = 16;
+const GAP = 6;
+/** Perkiraan tinggi satu pilihan (dengan / tanpa keterangan) untuk menentukan arah menu. */
+const OPTION_HEIGHT = 46;
+const OPTION_WITH_DETAIL_HEIGHT = 60;
+
+interface Anchor {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 /**
- * Dropdown sederhana: kolom berisi pilihan terpilih; bila ditekan, daftar pilihan
- * terbuka tepat di bawahnya. Tidak memakai Modal supaya aman dipakai di dalam modal form.
+ * Kolom pilihan putih. Saat ditekan, pilihan muncul sebagai menu melayang selebar kolom
+ * (gaya sama dengan menu filter), menimpa konten tanpa menggesernya. Menu pindah ke atas
+ * kolom bila ruang di bawah tidak cukup, dan bisa digulir bila pilihannya banyak.
  */
 export default function Dropdown({
   value,
@@ -59,21 +62,45 @@ export default function Dropdown({
   disabled?: boolean;
   accessibilityLabel?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const triggerRef = useRef<HostInstance>(null);
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
   const selected = options.find((option) => option.value === value);
 
+  const open = () => {
+    triggerRef.current?.measureInWindow((x, y, width, height) => setAnchor({ x, y, width, height }));
+  };
+  const close = () => setAnchor(null);
+
+  let menuStyle = null;
+  if (anchor) {
+    const width = Math.min(anchor.width, screenWidth - SCREEN_MARGIN * 2);
+    const estimated = options.reduce(
+      (sum, option) => sum + (option.detail ? OPTION_WITH_DETAIL_HEIGHT : OPTION_HEIGHT),
+      12,
+    );
+    const height = Math.min(estimated, MENU_MAX_HEIGHT);
+    const left = Math.min(Math.max(anchor.x, SCREEN_MARGIN), screenWidth - SCREEN_MARGIN - width);
+    const below = anchor.y + anchor.height + GAP;
+    const fitsBelow = below + height <= screenHeight - SCREEN_MARGIN;
+    const top = fitsBelow ? below : Math.max(SCREEN_MARGIN, anchor.y - GAP - height);
+    menuStyle = { left, top, width, maxHeight: MENU_MAX_HEIGHT };
+  }
+
   return (
-    <View style={styles.wrapper}>
+    <>
       <Pressable
+        ref={triggerRef}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
-        accessibilityState={{ expanded: open, disabled }}
+        accessibilityState={{ expanded: anchor !== null, disabled }}
         disabled={disabled}
-        onPress={() => setOpen((previous) => !previous)}
+        onPress={open}
         style={({ pressed }) => [
           styles.field,
-          open && styles.fieldOpen,
-          (pressed || disabled) && styles.dim,
+          anchor && styles.fieldOpen,
+          disabled && styles.dim,
+          pressed && styles.pressed,
         ]}
       >
         <View style={styles.fieldText}>
@@ -86,103 +113,128 @@ export default function Dropdown({
             </Text>
           ) : null}
         </View>
-        <Chevron open={open} />
+        <FigmaIcon name="dropdown" size={18} color={anchor ? C.accent : C.muted} />
       </Pressable>
 
-      {open ? (
-        <View style={styles.list}>
-          {options.map((option, index) => {
-            const active = option.value === value;
-            return (
-              <Pressable
-                key={option.value}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => {
-                  onChange(option.value);
-                  setOpen(false);
-                }}
-                style={({ pressed }) => [
-                  styles.option,
-                  index > 0 && styles.optionDivider,
-                  pressed && styles.optionPressed,
-                ]}
-              >
-                <View style={styles.fieldText}>
-                  <Text style={[styles.value, active && styles.valueActive]}>{option.label}</Text>
-                  {option.detail ? <Text style={styles.detail}>{option.detail}</Text> : null}
-                </View>
-                {active ? <Check /> : null}
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
-    </View>
+      <Modal visible={anchor !== null} transparent animationType="fade" onRequestClose={close} statusBarTranslucent>
+        <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Tutup pilihan" />
+        {menuStyle ? (
+          <View style={[styles.menu, menuStyle]}>
+            <ScrollView bounces={false} contentContainerStyle={styles.menuContent} showsVerticalScrollIndicator>
+              {options.length === 0 ? <Text style={styles.empty}>Tidak ada pilihan</Text> : null}
+              {options.map((option) => {
+                const active = option.value === value;
+                return (
+                  <Pressable
+                    key={option.value}
+                    accessibilityRole="menuitem"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      onChange(option.value);
+                      close();
+                    }}
+                    style={({ pressed }) => [styles.item, pressed && styles.itemPressed]}
+                  >
+                    <View style={styles.fieldText}>
+                      <Text style={[styles.itemText, active && styles.itemTextActive]} numberOfLines={2}>
+                        {option.label}
+                      </Text>
+                      {option.detail ? (
+                        <Text style={styles.detail} numberOfLines={1}>
+                          {option.detail}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {active ? <FigmaIcon name="acceptBold" size={18} color={C.accent} /> : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
+      </Modal>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  wrapper: {
-    gap: 6,
-  },
   field: {
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: CARD_BG,
     borderColor: BORDER_COLOR,
     borderRadius: 11,
     borderWidth: 1,
     flexDirection: 'row',
     gap: 10,
-    minHeight: 48,
+    minHeight: 46,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 8,
   },
   fieldOpen: {
-    borderColor: '#111014',
+    borderColor: C.accent,
   },
   dim: {
-    opacity: 0.6,
+    opacity: 0.5,
+  },
+  pressed: {
+    opacity: 0.75,
   },
   fieldText: {
     flex: 1,
     gap: 2,
   },
   value: {
+    color: C.ink,
     fontFamily: FONT.semibold,
-    color: '#111014',
     fontSize: 14,
   },
-  valueActive: {
-    fontFamily: FONT.bold,
-  },
   placeholder: {
-    color: '#8E8E93',
+    color: C.muted,
+    fontFamily: FONT.regular,
   },
   detail: {
+    color: C.muted,
     fontFamily: FONT.regular,
-    color: '#5F5F66',
     fontSize: 12,
   },
-  list: {
-    backgroundColor: '#FFFFFF',
+  // Menu melayang, gaya sama dengan FilterDropdown.
+  menu: {
+    backgroundColor: CARD_BG,
     borderColor: BORDER_COLOR,
-    borderRadius: 11,
+    borderRadius: 15,
     borderWidth: 1,
+    boxShadow: '0px 8px 24px rgba(0, 0, 0, 0.12)',
     overflow: 'hidden',
+    position: 'absolute',
   },
-  option: {
+  menuContent: {
+    paddingVertical: 6,
+  },
+  item: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
+    minHeight: OPTION_HEIGHT,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
-  optionDivider: {
-    borderTopColor: BORDER_COLOR,
-    borderTopWidth: 1,
+  itemPressed: {
+    backgroundColor: '#FDE3D3',
   },
-  optionPressed: {
-    backgroundColor: '#F4F4F5',
+  itemText: {
+    color: C.ink,
+    fontFamily: FONT.medium,
+    fontSize: 14,
+  },
+  itemTextActive: {
+    color: C.accent,
+    fontFamily: FONT.semibold,
+  },
+  empty: {
+    color: C.muted,
+    fontFamily: FONT.regular,
+    fontSize: 13,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
 });

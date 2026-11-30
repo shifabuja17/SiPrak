@@ -67,9 +67,12 @@ function getSessionBlockReason(
 ): string | null {
   if (attendanceBySessionId[session.id]) {
     // Rules menolak izin bila dokumen presensi sudah ada (termasuk koreksi Asprak).
-    return attendanceBySessionId[session.id]?.status === 'tidak_hadir'
-      ? 'Presensi kamu sudah dicatat asisten pada sesi ini'
-      : 'Kamu sudah tercatat hadir pada sesi ini';
+    const recorded = attendanceBySessionId[session.id]?.status;
+    return recorded === 'izin'
+      ? 'Kamu sudah dicatat izin oleh asisten pada sesi ini'
+      : recorded === 'tidak_hadir'
+        ? 'Presensi kamu sudah dicatat asisten pada sesi ini'
+        : 'Kamu sudah tercatat hadir pada sesi ini';
   }
 
   const existingLeave = leaveBySessionId[session.id];

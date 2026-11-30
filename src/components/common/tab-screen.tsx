@@ -22,7 +22,7 @@ export function useTabBottomSpace(fallback: number): number {
 
 /**
  * Membungkus halaman biasa agar bisa dipakai sebagai tab: tombol kembali disembunyikan
- * (lihat AssistantHeader) dan konten bergulir di belakang navbar melayang.
+ * (lihat useInTab) dan konten bergulir di belakang navbar melayang.
  */
 export default function TabScreen({ children }: { children: ReactNode }) {
   return (

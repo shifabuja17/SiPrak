@@ -67,8 +67,8 @@ export interface SessionAttendanceDoc {
   jarak?: number;
   isLate?: boolean;
   gracePeriodMenit?: number;
-  /** Hasil koreksi Asprak (FR-16); kosong berarti presensi normal (hadir). */
-  status?: 'hadir' | 'tidak_hadir';
+  /** Status diatur Asprak (FR-16); kosong berarti presensi normal lewat QR (hadir). */
+  status?: 'hadir' | 'izin' | 'tidak_hadir';
   correctedAt?: Date | null;
   correctedBy?: string | null;
 }

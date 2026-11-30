@@ -5,7 +5,6 @@ import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react
 import { FigmaIcon, type FigmaIconName } from '@/components/common/FigmaIcon';
 import { BORDER_COLOR, CARD_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
-import { BookIcon } from '@/features/praktikan/components/praktikan-home-icons';
 import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
 
 /**
@@ -145,7 +144,7 @@ export function SectionHeader({
         </Text>
         {subtitle ? <Text style={styles.sectionSubtitle}>{subtitle}</Text> : null}
       </View>
-      <Pager page={page} pageCount={pageCount} onChange={onPage} />
+      {pageCount > 1 ? <Pager page={page} pageCount={pageCount} onChange={onPage} /> : null}
     </View>
   );
 }
@@ -214,14 +213,14 @@ export function Meta({
   children,
   fixed = false,
 }: {
-  icon: FigmaIconName | 'book';
+  icon: FigmaIconName;
   children: ReactNode;
   /** true = tidak ikut menyusut (mis. tanggal & jam), item lain yang dipendekkan. */
   fixed?: boolean;
 }) {
   return (
     <View style={[styles.metaItem, fixed && styles.metaFixed]}>
-      {icon === 'book' ? <BookIcon size={13} color={C.accent} /> : <FigmaIcon name={icon} size={13} color={C.accent} />}
+      <FigmaIcon name={icon} size={13} color={C.accent} />
       <Text style={styles.metaText} numberOfLines={1}>
         {children}
       </Text>
@@ -328,17 +327,15 @@ export function FineRow({
 }) {
   return (
     <View style={styles.fineRow} onLayout={onLayout}>
-      <View style={styles.cardHeader}>
-        <Text style={styles.fineName} numberOfLines={1}>
-          {name}
-        </Text>
-        <StatusChip chip={chip} />
+      <Text style={styles.fineName} numberOfLines={1}>
+        {name}
+      </Text>
+      <View style={styles.fineMeta}>
+        <Meta icon="classBold">{module}</Meta>
+        <Meta icon="calendarBold">{date}</Meta>
       </View>
-      <View style={styles.metaRow}>
-        <Meta icon="calendarBold" fixed>
-          {date}
-        </Meta>
-        <Meta icon="book">{module}</Meta>
+      <View style={styles.fineChip}>
+        <StatusChip chip={chip} />
       </View>
     </View>
   );
@@ -705,13 +702,22 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     justifyContent: 'center',
-    minHeight: 54,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    minHeight: 64,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  fineMeta: {
+    gap: 4,
+    marginTop: 6,
+  },
+  fineChip: {
+    position: 'absolute',
+    right: 12,
+    top: 10,
   },
   fineName: {
     color: C.ink,
-    flex: 1,
+    paddingRight: 90,
     fontFamily: FONT.semibold,
     fontSize: 13.5,
     letterSpacing: -0.3,

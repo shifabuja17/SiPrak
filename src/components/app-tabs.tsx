@@ -31,13 +31,16 @@ export function useTabBarOverlap(): number {
 /** Ikon Iconly dari Figma: versi Bold saat tab aktif, versi garis saat tidak aktif. */
 const FIGMA_TAB_ICON: Partial<Record<IconName, { line: FigmaIconName; bold: FigmaIconName }>> = {
   home: { line: 'home', bold: 'homeBold' },
-  history: { line: 'time', bold: 'timeBold' },
+  history: { line: 'attendanceBills', bold: 'attendanceBillsBold' },
   leave: { line: 'permit', bold: 'permitBold' },
   map: { line: 'location', bold: 'locationBold' },
   profile: { line: 'profile', bold: 'profileBold' },
+  class: { line: 'class', bold: 'classBold' },
+  session: { line: 'session', bold: 'sessionBold' },
+  management: { line: 'management', bold: 'managementBold' },
 };
 
-type IconName = 'home' | 'history' | 'leave' | 'map' | 'profile' | 'class' | 'session' | 'lab';
+type IconName = 'home' | 'history' | 'leave' | 'map' | 'profile' | 'class' | 'session' | 'lab' | 'management';
 
 function TabIcon({ name, color }: { name: IconName; color: string }) {
   const stroke = { stroke: color, strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
@@ -174,7 +177,7 @@ export function PillTabs({ tabs }: { tabs: PillTab[] }) {
 
 const PRAKTIKAN_TABS: PillTab[] = [
   { name: 'schedule', path: '/schedule', icon: 'home', label: 'Jadwal' },
-  { name: 'explore', path: '/explore', icon: 'history', label: 'Riwayat' },
+  { name: 'explore', path: '/explore', icon: 'history', label: 'Presensi & Tagihan' },
   { name: 'leave', path: '/leave', icon: 'leave', label: 'Izin' },
   { name: 'maps', path: '/maps', icon: 'map', label: 'Peta' },
   { name: 'profile', path: '/profile', icon: 'profile', label: 'Profil' },

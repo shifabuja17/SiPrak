@@ -207,12 +207,14 @@ const styles = StyleSheet.create({
   titleRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
   },
   title: {
     color: '#000000',
     fontFamily: FONT.bold,
     fontSize: 18.5,
+    textAlign: 'center',
+    paddingHorizontal: 64,
   },
   resetButton: {
     borderColor: ACCENT,
@@ -221,6 +223,8 @@ const styles = StyleSheet.create({
     height: 32,
     justifyContent: 'center',
     paddingHorizontal: 12,
+    position: 'absolute',
+    right: 0,
   },
   resetActive: {
     backgroundColor: ACCENT,

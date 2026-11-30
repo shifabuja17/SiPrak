@@ -6,8 +6,9 @@ import { Alert, Linking, ScrollView, StatusBar, StyleSheet, Text, View } from 'r
 import { EMPTY_CARD, EMPTY_TEXT } from '@/components/common/empty-card';
 import { PAGE_BG } from '@/constants/colors';
 import { useAuth } from '@/context/AuthContext';
+import { useAutoCloseSessions } from '@/features/academic/hooks/use-auto-close-sessions';
 import { subscribeRoomLocation, type RoomLocation } from '@/features/academic/services/catalog-service';
-import { parseQrPayload } from '@/features/attendance-qr/qr-token';
+import { isQrExpired, parseQrPayload } from '@/features/attendance-qr/qr-token';
 import { useDeviceLocation } from '@/features/location/hooks/use-device-location';
 import type { DeviceCoordinates } from '@/features/location/types';
 import { checkWithinRadius, formatDistance } from '@/features/location/utils/geo';
@@ -97,6 +98,8 @@ function Shell({ children }: { children: React.ReactNode }) {
 
 function AttendanceContent({ sessionId }: { sessionId: string }) {
   const [session, setSession] = useState<PraktikanSession | null>(null);
+  // Sesi yang lewat jam selesai ditutup otomatis walau halaman ini dibuka langsung.
+  useAutoCloseSessions(session ? [session] : []);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -191,7 +194,8 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
   // Ada dokumen presensi = sudah tercatat; hadir kecuali dikoreksi Asprak jadi tidak hadir.
   const recorded = attendance !== null;
   const attended = isAttendancePresent(attendance);
-  const markedAbsent = recorded && !attended;
+  const markedLeave = attendance?.status === 'izin';
+  const markedAbsent = recorded && !attended && !markedLeave;
 
   // Cek lokasi otomatis sekali setiap halaman dibuka, selama belum presensi.
   const autoLocated = useRef(false);
@@ -241,7 +245,7 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
   } else if (markedAbsent) {
     statusValue = 'Tidak Hadir';
     statusColor = C.red;
-  } else if (approvedLeave) {
+  } else if (markedLeave || approvedLeave) {
     statusValue = 'Izin';
     statusColor = C.yellow;
   } else if (session.status === 'ditutup') {
@@ -331,6 +335,10 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
     }
     if (parsed.sessionId !== sessionId) {
       setResult({ kind: 'failed', reason: 'QR ini milik sesi praktikum lain.' });
+      return;
+    }
+    if (isQrExpired(parsed.expiresAt)) {
+      setResult({ kind: 'failed', reason: 'QR sudah kedaluwarsa. Minta asisten praktikum memperbarui QR, lalu pindai lagi.' });
       return;
     }
 

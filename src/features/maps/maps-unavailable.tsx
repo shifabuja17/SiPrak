@@ -1,12 +1,11 @@
 import { router, type Href } from 'expo-router';
-import { StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 
 import { useTabBarOverlap } from '@/components/app-tabs';
-import { PAGE_BG } from '@/constants/colors';
+import { CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
 import { useAuth } from '@/context/AuthContext';
 import HistoryHeader from '@/features/praktikan/components/history-header';
-import { PillButton } from '@/features/praktikan/ui/praktikan-ui';
 import { isAslabRole } from '@/types/user';
 import { EMPTY_CARD, EMPTY_TEXT } from '@/components/common/empty-card';
 
@@ -28,11 +27,13 @@ export default function MapsUnavailable({ message }: { message: string }) {
           <Text style={styles.message}>{message}</Text>
         </View>
         {isAslabRole(role) ? (
-          <PillButton
-            label="Atur Lokasi Laboratorium"
-            variant="outline"
+          <Pressable
+            accessibilityRole="button"
             onPress={() => router.navigate('/aslab/classes' as Href)}
-          />
+            style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+          >
+            <Text style={styles.buttonText}>Atur Lokasi Laboratorium</Text>
+          </Pressable>
         ) : null}
       </View>
     </View>
@@ -59,5 +60,24 @@ const styles = StyleSheet.create({
   },
   message: {
     ...EMPTY_TEXT,
+  },
+  button: {
+    alignItems: 'center',
+    alignSelf: 'center',
+    backgroundColor: CARD_BG,
+    borderColor: '#F47321',
+    borderRadius: 17,
+    borderWidth: 1,
+    height: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  buttonText: {
+    color: '#F47321',
+    fontFamily: FONT.semibold,
+    fontSize: 12.5,
+  },
+  pressed: {
+    opacity: 0.7,
   },
 });

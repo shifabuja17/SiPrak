@@ -9,6 +9,7 @@
 import { describeSession } from '@/features/academic/services/session-service';
 
 import { sendExpoPush } from './expo-push-sender';
+import { saveToInbox } from './notification-inbox';
 import { getMemberUidsOfClasses } from './notification-recipients';
 import { getTokensForUids, removeInvalidTokens } from './push-token-service';
 import type { NotificationDispatchResult, NotificationPayload } from '../types';
@@ -44,6 +45,13 @@ async function dispatch(
 
   if (uniqueUids.length === 0) {
     return emptyResult('no_recipients');
+  }
+
+  // Riwayat notifikasi di aplikasi; tetap tersimpan walau push gagal dikirim.
+  try {
+    await saveToInbox(uniqueUids, payload);
+  } catch (error) {
+    console.warn('Gagal menyimpan riwayat notifikasi:', error);
   }
 
   let recipients;

@@ -29,6 +29,22 @@ export function startOfDay(date: Date): Date {
   return result;
 }
 
+const SHORT_DAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+const MONTHS = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
+/**
+ * "Sel, 1 Desember 2026" (WIB). Nama hari & bulan ditulis sendiri supaya sama di semua
+ * perangkat, tidak bergantung data locale bawaan.
+ */
+export function formatShortDayDate(date: Date): string {
+  // Geser ke WIB (UTC+7) lalu baca komponen tanggal dalam UTC.
+  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  return `${SHORT_DAYS[wib.getUTCDay()]}, ${wib.getUTCDate()} ${MONTHS[wib.getUTCMonth()]} ${wib.getUTCFullYear()}`;
+}
+
 /** "Kamis, 20 November 2026" */
 export function formatSessionDate(date: Date): string {
   return date.toLocaleDateString('id-ID', {

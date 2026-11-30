@@ -18,6 +18,7 @@ export function attendanceStatus(
   excusedUids: ReadonlySet<string>,
 ): AttendanceStatus {
   if (excusedUids.has(record.uid)) return 'izin';
+  if (record.statusPresensi === 'izin') return 'izin';
   if (record.hadir) return 'hadir';
   return 'tidak_hadir';
 }

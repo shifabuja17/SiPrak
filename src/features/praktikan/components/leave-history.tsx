@@ -5,6 +5,7 @@ import { Pressable, StatusBar, StyleSheet, Text, View, type LayoutChangeEvent } 
 import { useTabBarOverlap } from '@/components/app-tabs';
 import { EMPTY_CARD, EMPTY_TEXT } from '@/components/common/empty-card';
 import { FigmaIcon, type FigmaIconName } from '@/components/common/FigmaIcon';
+import { courseKeyFromCode } from '@/features/academic/mappers';
 import { wibDayKey } from '@/components/common/session-schedule';
 import { BORDER_COLOR, CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
@@ -83,7 +84,7 @@ export function buildLeaveEntries(
     return {
       leave,
       session,
-      classKey: session ? classInitials(session.practicumName) : null,
+      classKey: session ? (courseKeyFromCode(session.classCode) ?? classInitials(session.practicumName)) : null,
       dayKey: session?.waktuMulai ? wibDayKey(session.waktuMulai) : null,
       // Pengajuan yang baru dikirim (createdAt masih null) tampil paling atas.
       sortTime: leave.createdAt?.getTime() ?? Number.MAX_SAFE_INTEGER,
@@ -151,7 +152,8 @@ export default function LeaveHistory({
   };
 
   const isFiltered = statusFilter !== ALL || classFilter !== ALL || dayFilter !== ALL;
-  const statusLabel = STATUS_OPTIONS.find((option) => option.value === statusFilter)?.label ?? 'Semua Status';
+  const statusLabel =
+    statusFilter === ALL ? 'Status' : (STATUS_OPTIONS.find((option) => option.value === statusFilter)?.label ?? 'Status');
 
   return (
     <View style={styles.page}>
@@ -170,7 +172,7 @@ export default function LeaveHistory({
         <FilterDropdown
           accessibilityLabel="Filter kelas"
           icon={<BookIcon size={14} color={C.accent} />}
-          label={classFilter === ALL ? 'Semua Kelas' : classFilter}
+          label={classFilter === ALL ? 'Kelas' : classFilter}
           options={classOptions}
           value={classFilter}
           onChange={applyFilter(setClassFilter)}
@@ -178,7 +180,7 @@ export default function LeaveHistory({
         <FilterChip
           accessibilityLabel="Filter tanggal"
           icon={<FigmaIcon name="calendar" size={14} color={C.accent} />}
-          label={dayFilter === ALL ? 'Semua Tanggal' : dayLabel(dayFilter)}
+          label={dayFilter === ALL ? 'Tanggal' : dayLabel(dayFilter)}
           active={datePickerVisible}
           onPress={() => setDatePickerVisible(true)}
         />
@@ -204,9 +206,12 @@ export default function LeaveHistory({
                 <LeaveCard key={entry.leave.id} entry={entry} onLayout={itemLayout(entry.leave.id)} />
               ))}
             </View>
-            <View style={styles.pagerSlot}>
-              {pageCount > 1 ? <Pager page={currentPage} pageCount={pageCount} onChange={setPage} /> : null}
-            </View>
+            {/* Tombol halaman hanya muncul bila isi tidak muat satu halaman. */}
+            {pageCount > 1 ? (
+              <View style={styles.pagerSlot}>
+                <Pager page={currentPage} pageCount={pageCount} onChange={setPage} />
+              </View>
+            ) : null}
           </>
         )}
       </View>

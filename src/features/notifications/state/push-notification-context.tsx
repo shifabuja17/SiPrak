@@ -5,7 +5,7 @@
  * - menyediakan status untuk banner penjelasan,
  * - membuka halaman yang tepat ketika notifikasi diketuk.
  */
-import { router, useRootNavigationState } from 'expo-router';
+import { useRootNavigationState } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import {
   createContext,
@@ -28,6 +28,7 @@ import {
   registerForPushNotificationsAsync,
 } from '../services/push-registration';
 import type { PushRegistrationStatus } from '../types';
+import { openNotificationDestination as openDestination } from '../utils/notification-destination';
 
 // Dipanggil sekali di global scope (sesuai dokumentasi expo-notifications).
 configureNotificationHandler();
@@ -46,28 +47,6 @@ const PushNotificationContext = createContext<PushNotificationContextValue | nul
 
 const PERMISSION_DENIED_MESSAGE =
   'Izin notifikasi dimatikan. Kamu tidak akan diberi tahu saat sesi dibuka, jadwal berubah, atau pengajuan izin diputuskan. Aktifkan lewat Pengaturan.';
-
-function openDestination(data: Record<string, unknown> | undefined) {
-  const type = typeof data?.type === 'string' ? data.type : '';
-  const sessionId = typeof data?.sessionId === 'string' ? data.sessionId : '';
-
-  try {
-    if (type === 'session_opened' && sessionId) {
-      router.push({ pathname: '/attendance/[sessionId]', params: { sessionId } });
-    } else if (type === 'schedule_changed') {
-      router.push('/(tabs)/schedule');
-    } else if (type === 'leave_accepted' || type === 'leave_rejected') {
-      router.push('/(tabs)/leave');
-    } else if (type === 'fine_created' || type === 'payment_failed' || type === 'payment_expired' || type === 'payment_pending') {
-      // Notifikasi dari backend pembayaran (FR-36): buka daftar tagihan.
-      router.push('/payments');
-    } else if (type === 'payment_success') {
-      router.push({ pathname: '/payments', params: { tab: 'history' } });
-    }
-  } catch (error) {
-    console.warn('Gagal membuka halaman dari notifikasi:', error);
-  }
-}
 
 export function PushNotificationProvider({ children }: { children: ReactNode }) {
   const { user, profile, status: authStatus } = useAuth();

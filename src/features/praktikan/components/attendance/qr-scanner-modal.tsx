@@ -52,7 +52,6 @@ export default function QrScannerModal({
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <View style={styles.backdrop}>
         <View style={styles.card}>
-          <Text style={styles.hint}>Silakan scan QR yang diberikan oleh asisten praktikum.</Text>
 
           <View style={styles.cameraBox}>
             {/* Pratinjau kamera hanya dirender saat modal tampil (satu kamera aktif). */}
@@ -135,14 +134,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingTop: 16,
     width: '100%',
-  },
-  hint: {
-    color: C.muted,
-    fontFamily: FONT.medium,
-    fontSize: 12.5,
-    letterSpacing: -0.3,
-    marginBottom: 14,
-    textAlign: 'center',
   },
   cameraBox: {
     aspectRatio: 320 / 367,

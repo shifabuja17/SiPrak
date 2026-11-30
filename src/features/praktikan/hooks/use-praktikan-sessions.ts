@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { useAuth } from '@/context/AuthContext';
+import { useAutoCloseSessions } from '@/features/academic/hooks/use-auto-close-sessions';
 import {
   subscribePraktikanSessions,
   type PraktikanSessionsPayload,
@@ -98,6 +99,9 @@ export function usePraktikanSessions(): UsePraktikanSessionsResult {
     profileError,
     retryNonce,
   ]);
+
+  // Sesi kelas ini yang lewat jam selesai ikut ditutup dari aplikasi Praktikan.
+  useAutoCloseSessions(payload.sessions);
 
   return {
     classes: payload.classes,

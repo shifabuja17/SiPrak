@@ -3,15 +3,14 @@ import { useMemo } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import LeaveHistory, { buildLeaveEntries } from '@/features/praktikan/components/leave-history';
 import {
-  PraktikanEmptyState,
   PraktikanErrorState,
   PraktikanInlineErrorBanner,
   PraktikanLoadingState,
+  PraktikanOnlyScreen,
   PraktikanProfileErrorScreen,
 } from '@/features/praktikan/components/praktikan-state-view';
 import { usePraktikanLeaveRequests } from '@/features/praktikan/hooks/use-praktikan-leave-requests';
 import { usePraktikanSessions } from '@/features/praktikan/hooks/use-praktikan-sessions';
-import { Screen, ScreenTitle } from '@/features/praktikan/ui/praktikan-ui';
 import { isPraktikanRole } from '@/types/user';
 
 /**
@@ -30,20 +29,13 @@ export default function LeaveScreen() {
     return (
       <PraktikanProfileErrorScreen
         title="Pengajuan Izin"
-        subtitle="Praktikum yang kamu ajukan izin beserta keputusan Asisten."
       />
     );
   }
 
   if (!isPraktikanRole(role)) {
     return (
-      <Screen>
-        <ScreenTitle title="Pengajuan Izin" />
-        <PraktikanEmptyState
-          title="Khusus Praktikan"
-          message="Halaman ini menampilkan pengajuan izin pribadi akun Praktikan."
-        />
-      </Screen>
+      <PraktikanOnlyScreen title="Pengajuan Izin" message="Halaman ini menampilkan pengajuan izin pribadi akun Praktikan." />
     );
   }
 

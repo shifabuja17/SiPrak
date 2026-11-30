@@ -23,9 +23,9 @@ test('baris valid memetakan ruangan dan kode duplikat', () => {
   assert.equal(schema.getDuplicateKey(raw, out.data), 'PPK-D1');
 });
 
-test('jadwal kosong boleh, ruangan salah & jam terbalik ditolak', () => {
+test('jadwal kosong, ruangan salah & jam terbalik ditolak', () => {
   const schema = createClassBulkSchema('PPK', rooms);
-  assert.equal(schema.parseRow({ kelas: 'E2', ruangan: 'Lab B Informatika' }).data?.jadwal, null);
+  assert.equal(schema.parseRow({ kelas: 'E2', ruangan: 'Lab B Informatika' }).data, null);
   assert.equal(schema.parseRow({ kelas: 'E2', ruangan: 'Lab Z' }).data, null);
   assert.equal(schema.parseRow({ kelas: 'E2', ruangan: 'Lab B Informatika', hari: '1', jamMulai: '15:00', jamSelesai: '13:00' }).data, null);
 });

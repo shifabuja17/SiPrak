@@ -2,6 +2,7 @@ import { collection, onSnapshot, type DocumentData } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
 
 import { useAcademicCatalog } from '@/features/academic/hooks/use-academic-catalog';
+import { useAutoCloseSessions } from '@/features/academic/hooks/use-auto-close-sessions';
 import { classDisplayName, mapSession, meetingTitle } from '@/features/academic/mappers';
 import { subscribeAllActiveClassMembers } from '@/features/academic/services/class-member-service';
 import { COLLECTIONS } from '@/features/academic/types';
@@ -135,10 +136,17 @@ export function useAslabDashboard(): AslabDashboardData {
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
   }, []);
 
+  const mappedSessions = useMemo(
+    () => (rawSessions ?? []).map(({ id, data }) => mapSession(id, data)),
+    [rawSessions],
+  );
+  // Sesi yang lewat jam selesai ditutup otomatis selama dasbor Aslab terbuka.
+  useAutoCloseSessions(mappedSessions);
+
   const sessions = useMemo<DashSession[]>(
     () =>
-      (rawSessions ?? []).map(({ id, data }) => {
-        const session = mapSession(id, data);
+      mappedSessions.map((session) => {
+        const id = session.id;
         const kelas = catalog.classById.get(session.classId);
         return {
           id,
@@ -151,7 +159,7 @@ export function useAslabDashboard(): AslabDashboardData {
           status: STATUS[session.status],
         };
       }),
-    [rawSessions, catalog],
+    [mappedSessions, catalog],
   );
 
   return {

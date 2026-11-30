@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import ConfirmModal from '@/components/common/ConfirmModal';
 import Dropdown from '@/components/common/Dropdown';
+import { BORDER_COLOR, CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
 import { useAcademicCatalog } from '@/features/academic/hooks/use-academic-catalog';
 import { currentPeriode } from '@/features/academic/mappers';
@@ -29,14 +30,19 @@ import {
   type BulkParsedRow,
   type BulkReviewRow,
 } from '@/features/bulk';
-import { BackLink, Chip, PillButton, ScreenTitle, SoftCard, UI } from '@/features/praktikan/ui/praktikan-ui';
+import { ASPRAK_COLORS as C, ASPRAK_H_PADDING } from '@/features/assistant/components/asprak-ui';
+import HistoryHeader from '@/features/praktikan/components/history-header';
 
 function errorText(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-/** Bulk insert kelas untuk satu mata kuliah & periode (Aslab). */
+/**
+ * Bulk Insert Kelas (Aslab): pilih periode & mata kuliah, unduh template, unggah CSV/XLSX,
+ * periksa baris, lalu simpan sekaligus. Gaya mengikuti halaman Manajemen.
+ */
 export default function ClassBulkInsertScreen() {
+  const insets = useSafeAreaInsets();
   const catalog = useAcademicCatalog();
   const [periode, setPeriode] = useState(currentPeriode());
   const [mkId, setMkId] = useState('');
@@ -156,24 +162,21 @@ export default function ClassBulkInsertScreen() {
 
   const header = (
     <View style={styles.stack}>
-      <BackLink label="Kembali" onPress={() => router.back()} />
-      <ScreenTitle title="Bulk Insert Kelas" subtitle="Buat banyak kelas sekaligus untuk satu mata kuliah dalam satu periode." />
-
-      <SoftCard style={styles.step}>
-        <View style={styles.stepHeader}>
-          <Chip label="LANGKAH 1" tone="dark" />
-          <Text style={styles.stepTitle}>Periode & Mata Kuliah</Text>
-        </View>
-        <Text style={styles.label}>Periode *</Text>
+      <Section number={1} title="Periode & Mata Kuliah">
+        <Text style={styles.label}>
+          Periode <Text style={styles.required}>*</Text>
+        </Text>
         <TextInput
           value={periode}
           onChangeText={setPeriode}
           placeholder="2026/2027-Ganjil"
-          placeholderTextColor={UI.border}
+          placeholderTextColor={C.muted}
           editable={!saving && !uploading}
           style={styles.input}
         />
-        <Text style={styles.label}>Mata Kuliah *</Text>
+        <Text style={styles.label}>
+          Mata Kuliah <Text style={styles.required}>*</Text>
+        </Text>
         <Dropdown
           value={mkId}
           onChange={(value) => void changeMataKuliah(value)}
@@ -187,48 +190,52 @@ export default function ClassBulkInsertScreen() {
         {catalog.rooms.length === 0 && !catalog.loading ? (
           <Text style={styles.warn}>Belum ada ruangan. Tambahkan ruangan dulu di tab Ruangan.</Text>
         ) : null}
-      </SoftCard>
+      </Section>
 
-      <SoftCard style={styles.step}>
-        <View style={styles.stepHeader}>
-          <Chip label="LANGKAH 2" tone="dark" />
-          <Text style={styles.stepTitle}>Template & Unggah File</Text>
-        </View>
-        <Text style={styles.desc}>
-          Kolom: kelas, ruangan (nama ruangan), hari, jamMulai, jamSelesai. Jadwal boleh dikosongkan. Maksimal {BULK_MAX_ROWS} baris.
-        </Text>
+      <Section number={2} title="Template & File">
         <View style={styles.row}>
-          <PillButton label="Template .xlsx" variant="outline" loading={downloading === 'xlsx'} disabled={downloading !== null} onPress={() => void download('xlsx')} style={styles.half} />
-          <PillButton label="Template .csv" variant="outline" loading={downloading === 'csv'} disabled={downloading !== null} onPress={() => void download('csv')} style={styles.half} />
+          <PillBtn
+            label="Template .xlsx"
+            outline
+            loading={downloading === 'xlsx'}
+            disabled={downloading !== null}
+            onPress={() => void download('xlsx')}
+          />
+          <PillBtn
+            label="Template .csv"
+            outline
+            loading={downloading === 'csv'}
+            disabled={downloading !== null}
+            onPress={() => void download('csv')}
+          />
         </View>
-        <PillButton label={fileName ? 'Unggah File Baru' : 'Unggah File CSV/XLSX'} variant="dark" loading={uploading} disabled={saving} onPress={() => void upload()} />
-        {fileName ? <Text style={styles.desc}>{fileName}</Text> : null}
-        {notice ? (
-          <View style={styles.success}>
-            <Text style={styles.successText}>{notice}</Text>
-          </View>
-        ) : null}
-        {error || catalog.error ? (
-          <View style={styles.error}>
-            <Text style={styles.errorText}>{error || catalog.error}</Text>
-          </View>
-        ) : null}
-      </SoftCard>
+        <PillBtn
+          label={fileName ? 'Unggah File Baru' : 'Unggah CSV / XLSX'}
+          loading={uploading}
+          disabled={saving}
+          onPress={() => void upload()}
+        />
+        {fileName ? <Text style={styles.fileName}>{fileName}</Text> : null}
+      </Section>
 
-      {reviewRows.length > 0 ? (
-        <View style={styles.stepHeader}>
-          <Chip label="LANGKAH 3" tone="accent" />
-          <Text style={styles.stepTitle}>Review & Validasi</Text>
-        </View>
-      ) : null}
+      {notice ? <Banner text={notice} color={C.green} /> : null}
+      {error || catalog.error ? <Banner text={error || catalog.error} color={C.red} /> : null}
+
+      {reviewRows.length > 0 ? <Text style={styles.reviewTitle}>Periksa Baris</Text> : null}
     </View>
   );
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
+    <View style={styles.page}>
       <StatusBar barStyle="dark-content" />
+      <HistoryHeader title="Bulk Insert Kelas" art="rectangles" onBack={() => router.back()} />
+
       {reviewRows.length === 0 ? (
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 24 }]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
           {header}
         </ScrollView>
       ) : (
@@ -249,16 +256,17 @@ export default function ClassBulkInsertScreen() {
               onDenyAll={() => setReviewRows((rows) => denyAllRows(rows))}
             />
           </View>
-          <View style={styles.bottomBar}>
+          <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }]}>
             <View style={styles.bottomInfo}>
-              <Text style={styles.bottomLabel}>{mk ? `${mk.singkatan} · ${cleanPeriode}` : '-'}</Text>
+              <Text style={styles.bottomLabel} numberOfLines={1}>
+                {mk ? `${mk.singkatan} · ${cleanPeriode}` : '-'}
+              </Text>
               <Text style={styles.bottomCount}>
-                {summary.accepted} diterima • {summary.denied} ditolak
+                {summary.accepted} diterima · {summary.denied} ditolak
               </Text>
             </View>
-            <PillButton
+            <PillBtn
               label={`Simpan ${summary.accepted} Kelas`}
-              variant="accent"
               loading={saving}
               disabled={summary.accepted === 0 || !mk || saving}
               onPress={() => setConfirmVisible(true)}
@@ -269,53 +277,145 @@ export default function ClassBulkInsertScreen() {
       <ConfirmModal
         visible={confirmVisible}
         title="Simpan Kelas?"
-        message={`${summary.accepted} kelas ${mk?.nama ?? ''} periode ${cleanPeriode} akan dibuat sekaligus. Bila satu gagal, semuanya dibatalkan.`}
+        message={`${summary.accepted} kelas ${mk?.nama ?? ''} periode ${cleanPeriode} akan dibuat.`}
         confirmText="Ya, Simpan"
         cancelText="Periksa Lagi"
         onConfirm={() => void save()}
         onCancel={() => setConfirmVisible(false)}
       />
-    </SafeAreaView>
+    </View>
+  );
+}
+
+/** Kartu putih bernomor untuk tiap langkah. */
+function Section({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <View style={styles.sectionHeader}>
+        <View style={styles.stepBadge}>
+          <Text style={styles.stepText}>{number}</Text>
+        </View>
+        <Text style={styles.sectionTitle}>{title}</Text>
+      </View>
+      {children}
+    </View>
+  );
+}
+
+/** Tombol pil oranye penuh atau bergaris oranye. */
+function PillBtn({
+  label,
+  onPress,
+  outline = false,
+  loading = false,
+  disabled = false,
+}: {
+  label: string;
+  onPress: () => void;
+  outline?: boolean;
+  loading?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: disabled || loading }}
+      disabled={disabled || loading}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.pill,
+        outline ? styles.pillOutline : styles.pillFilled,
+        (disabled || loading) && styles.dim,
+        pressed && styles.pressed,
+      ]}
+    >
+      {loading ? (
+        <ActivityIndicator color={outline ? C.accent : C.white} />
+      ) : (
+        <Text style={[styles.pillText, outline && styles.pillTextOutline]} numberOfLines={1}>
+          {label}
+        </Text>
+      )}
+    </Pressable>
+  );
+}
+
+function Banner({ text, color }: { text: string; color: string }) {
+  return (
+    <View style={[styles.banner, { borderColor: color }]}>
+      <Text style={[styles.bannerText, { color }]}>{text}</Text>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { backgroundColor: UI.page, flex: 1 },
+  page: { backgroundColor: PAGE_BG, flex: 1 },
   flex: { flex: 1 },
-  scroll: { paddingBottom: 40, paddingHorizontal: UI.padding, paddingTop: 12 },
-  list: { flex: 1, paddingHorizontal: UI.padding, paddingTop: 12 },
-  stack: { gap: 14 },
-  step: { gap: 10, padding: 16 },
-  stepHeader: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  stepTitle: { color: UI.ink, fontFamily: FONT.extrabold, fontSize: 16 },
-  desc: { color: UI.muted, fontFamily: FONT.regular, fontSize: 13, lineHeight: 18 },
-  label: { color: UI.ink, fontFamily: FONT.semibold, fontSize: 13 },
-  input: {
-    borderColor: UI.border,
-    borderRadius: 14,
+  scroll: { paddingHorizontal: ASPRAK_H_PADDING, paddingTop: 20 },
+  list: { flex: 1, paddingHorizontal: ASPRAK_H_PADDING, paddingTop: 20 },
+  stack: { gap: 12 },
+  section: {
+    backgroundColor: CARD_BG,
+    borderColor: BORDER_COLOR,
+    borderRadius: 18,
     borderWidth: 1,
-    color: UI.ink,
+    gap: 10,
+    padding: 16,
+  },
+  sectionHeader: { alignItems: 'center', flexDirection: 'row', gap: 10 },
+  stepBadge: {
+    alignItems: 'center',
+    backgroundColor: C.accent,
+    borderRadius: 12,
+    height: 24,
+    justifyContent: 'center',
+    width: 24,
+  },
+  stepText: { color: C.white, fontFamily: FONT.bold, fontSize: 12.5 },
+  sectionTitle: { color: C.ink, fontFamily: FONT.bold, fontSize: 16, letterSpacing: -0.5 },
+  label: { color: C.ink, fontFamily: FONT.semibold, fontSize: 13 },
+  required: { color: C.red },
+  input: {
+    backgroundColor: CARD_BG,
+    borderColor: BORDER_COLOR,
+    borderRadius: 11,
+    borderWidth: 1,
+    color: C.ink,
     fontFamily: FONT.medium,
     fontSize: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    minHeight: 46,
+    paddingHorizontal: 12,
   },
-  warn: { color: UI.danger, fontFamily: FONT.semibold, fontSize: 12 },
+  warn: { color: C.red, fontFamily: FONT.semibold, fontSize: 12 },
   row: { flexDirection: 'row', gap: 8 },
-  half: { flex: 1, minHeight: 44, paddingHorizontal: 10 },
-  success: { backgroundColor: '#FFF7ED', borderColor: UI.accent, borderRadius: 12, borderWidth: 1, padding: 12 },
-  successText: { color: '#9A3412', fontFamily: FONT.semibold, fontSize: 12, lineHeight: 18 },
-  error: { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5', borderRadius: 12, borderWidth: 1, padding: 12 },
-  errorText: { color: '#991B1B', fontFamily: FONT.semibold, fontSize: 12, lineHeight: 18 },
+  pill: {
+    alignItems: 'center',
+    borderRadius: 20,
+    flex: 1,
+    height: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  pillFilled: { backgroundColor: C.accent },
+  pillOutline: { backgroundColor: CARD_BG, borderColor: C.accent, borderWidth: 1 },
+  pillText: { color: C.white, fontFamily: FONT.semibold, fontSize: 13.5, letterSpacing: -0.3 },
+  pillTextOutline: { color: C.accent },
+  dim: { opacity: 0.5 },
+  pressed: { opacity: 0.72 },
+  fileName: { color: C.muted, fontFamily: FONT.medium, fontSize: 12.5 },
+  banner: { backgroundColor: CARD_BG, borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 10 },
+  bannerText: { fontFamily: FONT.medium, fontSize: 12, lineHeight: 16 },
+  reviewTitle: { color: C.ink, fontFamily: FONT.bold, fontSize: 20, letterSpacing: -0.8, marginTop: 6 },
   bottomBar: {
-    borderTopColor: UI.line,
+    backgroundColor: CARD_BG,
+    borderTopColor: BORDER_COLOR,
     borderTopWidth: 1,
     gap: 8,
-    paddingBottom: 16,
-    paddingHorizontal: UI.padding,
+    paddingHorizontal: ASPRAK_H_PADDING,
     paddingTop: 12,
   },
-  bottomInfo: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
-  bottomLabel: { color: UI.ink, fontFamily: FONT.bold, fontSize: 13 },
-  bottomCount: { color: UI.muted, fontFamily: FONT.medium, fontSize: 12 },
+  bottomInfo: { alignItems: 'center', flexDirection: 'row', gap: 10, justifyContent: 'space-between' },
+  bottomLabel: { color: C.ink, flexShrink: 1, fontFamily: FONT.bold, fontSize: 13 },
+  bottomCount: { color: C.muted, fontFamily: FONT.medium, fontSize: 12 },
 });

@@ -9,6 +9,7 @@ import {
 } from 'react';
 
 import { useAuth } from '@/context/AuthContext';
+import { useAutoCloseSessions } from '@/features/academic/hooks/use-auto-close-sessions';
 import { classDisplayName, jadwalLabel, meetingTitle } from '@/features/academic/mappers';
 import { subscribeMataKuliah, subscribeRooms } from '@/features/academic/services/catalog-service';
 import { subscribeMembershipsByUser } from '@/features/academic/services/class-member-service';
@@ -122,6 +123,9 @@ export function AssistantSessionsProvider({ children }: PropsWithChildren) {
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey]);
+
+  // Sesi yang lewat jam selesai ditutup otomatis selama aplikasi Asprak terbuka.
+  useAutoCloseSessions(sessionRecords ?? [], enabled);
 
   const classById = useMemo(() => new Map(classes.map((item) => [item.id, item])), [classes]);
   const mataKuliahById = useMemo(() => new Map(mataKuliah.map((item) => [item.kode, item])), [mataKuliah]);

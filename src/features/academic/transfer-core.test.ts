@@ -26,17 +26,18 @@ test('praktikan pindah dalam mata kuliah sama', () => {
   assert.equal(out.entries[0].targetMemberId, 'b_u1');
 });
 
-test('praktikan ditolak beda mata kuliah, asprak boleh', () => {
+test('praktikan & asprak ditolak beda mata kuliah, asprak boleh mata kuliah sama', () => {
   const praktikan = validateTransfer({ ...base, sourceClass: kelas('a', 'PPK'), targetClass: kelas('b', 'SO') });
   assert.equal(praktikan.ok, false);
-  const asprak = validateTransfer({
+  const asprakBase = {
     ...base,
-    peran: 'asprak',
+    peran: 'asprak' as const,
     sourceMembersByUserId: new Map([['u1', member('a', 'u1', 'asprak')]]),
-    sourceClass: kelas('a', 'PPK'),
-    targetClass: kelas('b', 'SO'),
-  });
-  assert.equal(asprak.ok, true);
+  };
+  const beda = validateTransfer({ ...asprakBase, sourceClass: kelas('a', 'PPK'), targetClass: kelas('b', 'SO') });
+  assert.equal(beda.ok, false);
+  const sama = validateTransfer({ ...asprakBase, sourceClass: kelas('a', 'PPK'), targetClass: kelas('b', 'PPK') });
+  assert.equal(sama.ok, true);
 });
 
 test('ditolak bila sudah aktif di tujuan atau beda periode', () => {

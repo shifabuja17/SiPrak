@@ -1,3 +1,4 @@
+import { FigmaIcon } from '@/components/common/FigmaIcon';
 import Svg, { Path } from 'react-native-svg';
 
 /**
@@ -41,35 +42,14 @@ export function WalletIcon({ size, color }: { size: number; color: string }) {
   );
 }
 
-/** Buku terbuka, filter kelas di Riwayat Kehadiran. */
+/** Ikon kelas (CLASS BORDER), dipakai filter kelas. */
 export function BookIcon({ size, color }: { size: number; color: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M12 6.6C10.4 5.3 8 4.6 4.4 4.6H3V17.8H4.4C8 17.8 10.4 18.5 12 19.8C13.6 18.5 16 17.8 19.6 17.8H21V4.6H19.6C16 4.6 13.6 5.3 12 6.6Z"
-        stroke={color}
-        strokeWidth={1.5}
-        strokeLinejoin="round"
-      />
-      <Path d="M12 6.6V19.8" stroke={color} strokeWidth={1.5} strokeLinecap="round" />
-    </Svg>
-  );
+  return <FigmaIcon name="class" size={size} color={color} />;
 }
 
-/** Buku terbuka berisi penuh (ikon Pertemuan pada desain detail). */
+/** Ikon kelas berisi penuh (CLASS BOLD), mis. kapsul Pertemuan di halaman detail. */
 export function BookBoldIcon({ size, color }: { size: number; color: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
-      <Path
-        d="M2 5.5C2 4.7 2.7 4 3.5 4H8.5C10 4 11.25 5.2 11.25 6.7V20C10.6 19.4 9.7 19 8.7 19H3.5C2.7 19 2 18.3 2 17.5Z"
-        fill={color}
-      />
-      <Path
-        d="M22 5.5C22 4.7 21.3 4 20.5 4H15.5C14 4 12.75 5.2 12.75 6.7V20C13.4 19.4 14.3 19 15.3 19H20.5C21.3 19 22 18.3 22 17.5Z"
-        fill={color}
-      />
-    </Svg>
-  );
+  return <FigmaIcon name="classBold" size={size} color={color} />;
 }
 
 /** Corong, urutan Terbaru/Terlama di Riwayat Kehadiran. */

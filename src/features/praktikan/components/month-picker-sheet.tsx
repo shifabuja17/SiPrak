@@ -117,6 +117,7 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontFamily: FONT.bold,
     fontSize: 18.5,
+    textAlign: 'center',
   },
   yearRow: {
     alignItems: 'center',

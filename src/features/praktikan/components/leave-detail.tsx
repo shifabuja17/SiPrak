@@ -53,7 +53,7 @@ export default function LeaveDetailView({
       <DetailHeading title="Pengajuan Izin" chip={<DetailChip label={statusChip.label} color={statusChip.color} />} />
 
       <PillStack>
-        <InfoPill icon="permit" text={`Alasan Izin: ${leave.alasan}`} multiline />
+        <InfoPill icon="permitBold" text={`Alasan Izin: ${leave.alasan}`} multiline />
         <InfoPill icon="aiBold" text={`Kategori AI: ${leave.kategoriAI ?? 'Tidak tersedia'}`} />
         <InfoPill icon="timeBold" text={`Diajukan pada: ${formatAttendanceTimeWIB(leave.createdAt) ?? 'baru saja'}`} />
         {note ? <InfoPill icon="noteBold" text={`Catatan Asprak: ${note}`} multiline /> : null}

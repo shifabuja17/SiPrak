@@ -21,9 +21,13 @@ import MapView, {
 } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { FigmaIcon } from '@/components/common/FigmaIcon';
+import { SHEET_COLORS as SC, sheetStyles } from '@/components/common/sheet-styles';
+
+import { BORDER_COLOR, CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
 import { getCurrentDeviceLocation } from '@/features/location/services/device-location';
-import { UI } from '@/features/praktikan/ui/praktikan-ui';
+import HistoryHeader from '@/features/praktikan/components/history-header';
 
 import {
   DEFAULT_ROOM_RADIUS_METERS as DEFAULT_LABORATORY_RADIUS_METERS,
@@ -244,24 +248,9 @@ export default function LabLocationPickerModal({
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <SafeAreaView style={styles.safeArea} edges={['bottom']}>
+        <HistoryHeader title="Lokasi & Radius" art="rectangles" onBack={onClose} />
         <KeyboardAvoidingView style={styles.flex} behavior="padding">
-          {/* HEADER MODAL */}
-          <View style={styles.header}>
-            <View style={styles.headerTextWrap}>
-              <Text style={styles.title}>Pilih Lokasi &amp; Radius</Text>
-              <Text style={styles.subtitle}>
-                Ketuk peta, geser pin, atau isi koordinat dan radius secara manual.
-              </Text>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              onPress={onClose}
-              style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
-            >
-              <Text style={styles.closeBtnText}>Tutup</Text>
-            </Pressable>
-          </View>
 
           {/* AREA PETA */}
           <View style={styles.mapContainer}>
@@ -326,11 +315,14 @@ export default function LabLocationPickerModal({
               >
                 {locating ? (
                   <View style={styles.inlineRow}>
-                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <ActivityIndicator size="small" color={SC.accent} />
                     <Text style={styles.gpsButtonText}>Mengambil GPS...</Text>
                   </View>
                 ) : (
-                  <Text style={styles.gpsButtonText}>Gunakan Lokasi Saat Ini</Text>
+                  <View style={styles.inlineRow}>
+                    <FigmaIcon name="gpsBold" size={16} color={SC.accent} />
+                    <Text style={styles.gpsButtonText}>Gunakan Lokasi Saat Ini</Text>
+                  </View>
                 )}
               </Pressable>
             </View>
@@ -342,7 +334,7 @@ export default function LabLocationPickerModal({
             ) : null}
 
             {/* PRESET LOKASI KAMPUS */}
-            <Text style={styles.sectionLabel}>Preset Titik Awal FSM UNDIP</Text>
+            <Text style={styles.sectionLabel}>Preset Lokasi</Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -372,7 +364,7 @@ export default function LabLocationPickerModal({
                   value={latText}
                   onChangeText={handleLatChange}
                   placeholder="-7.048238"
-                  placeholderTextColor={UI.border}
+                  placeholderTextColor={SC.muted}
                   keyboardType={numericKeyboard}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -386,7 +378,7 @@ export default function LabLocationPickerModal({
                   value={lngText}
                   onChangeText={handleLngChange}
                   placeholder="110.440766"
-                  placeholderTextColor={UI.border}
+                  placeholderTextColor={SC.muted}
                   keyboardType={numericKeyboard}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -425,7 +417,7 @@ export default function LabLocationPickerModal({
                 value={radiusText}
                 onChangeText={handleRadiusChange}
                 placeholder="50"
-                placeholderTextColor={UI.border}
+                placeholderTextColor={SC.muted}
                 keyboardType={decimalKeyboard}
                 autoCapitalize="none"
                 style={styles.input}
@@ -450,7 +442,7 @@ export default function LabLocationPickerModal({
                 onPress={handleConfirm}
                 style={({ pressed }) => [styles.confirmBtn, pressed && styles.pressed]}
               >
-                <Text style={styles.confirmBtnText}>Konfirmasi Lokasi</Text>
+                <Text style={styles.confirmBtnText}>Pilih Lokasi</Text>
               </Pressable>
             </View>
           </ScrollView>
@@ -463,66 +455,35 @@ export default function LabLocationPickerModal({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   safeArea: {
-    backgroundColor: UI.page,
+    backgroundColor: PAGE_BG,
     flex: 1,
-  },
-  header: {
-    alignItems: 'center',
-    borderBottomColor: UI.line,
-    borderBottomWidth: 1,
-    flexDirection: 'row',
-    gap: 12,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-  },
-  headerTextWrap: {
-    flex: 1,
-    gap: 2,
-  },
-  title: {
-    fontFamily: FONT.extrabold,
-    color: UI.ink,
-    fontSize: 18,
-  },
-  subtitle: {
-    fontFamily: FONT.regular,
-    color: UI.muted,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  closeBtn: {
-    backgroundColor: UI.soft,
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  closeBtnText: {
-    fontFamily: FONT.bold,
-    color: UI.ink,
-    fontSize: 12,
   },
   mapContainer: {
-    backgroundColor: UI.soft,
-    height: 270,
-    width: '100%',
+    backgroundColor: CARD_BG,
+    borderColor: BORDER_COLOR,
+    borderRadius: 18,
+    borderWidth: 1,
+    height: 260,
+    marginHorizontal: 22,
+    marginTop: 16,
+    overflow: 'hidden',
   },
   mapFallbackBox: {
-    alignItems: 'center',
     flex: 1,
-    gap: 8,
+    gap: 6,
     justifyContent: 'center',
-    padding: 24,
+    padding: 20,
   },
   mapFallbackTitle: {
-    fontFamily: FONT.extrabold,
-    color: UI.ink,
+    color: SC.ink,
+    fontFamily: FONT.bold,
     fontSize: 15,
     textAlign: 'center',
   },
   mapFallbackText: {
+    color: SC.muted,
     fontFamily: FONT.regular,
-    color: UI.muted,
-    fontSize: 12,
+    fontSize: 12.5,
     lineHeight: 18,
     textAlign: 'center',
   },
@@ -530,22 +491,23 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   controlsContent: {
-    gap: 10,
-    padding: 20,
-    paddingBottom: 28,
+    gap: 8,
+    paddingBottom: 24,
+    paddingHorizontal: 22,
+    paddingTop: 14,
   },
   utilityRow: {
     flexDirection: 'row',
   },
   gpsButton: {
     alignItems: 'center',
-    backgroundColor: UI.ink,
-    borderRadius: 999,
+    backgroundColor: CARD_BG,
+    borderColor: SC.accent,
+    borderRadius: 20,
+    borderWidth: 1,
     flex: 1,
+    height: 40,
     justifyContent: 'center',
-    minHeight: 42,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
   },
   inlineRow: {
     alignItems: 'center',
@@ -553,148 +515,117 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   gpsButtonText: {
-    fontFamily: FONT.bold,
-    color: UI.onColor,
-    fontSize: 13,
+    color: SC.accent,
+    fontFamily: FONT.semibold,
+    fontSize: 13.5,
   },
   warningBox: {
-    backgroundColor: UI.soft,
-    borderColor: UI.danger,
-    borderRadius: 11,
+    backgroundColor: CARD_BG,
+    borderColor: '#E0A800',
+    borderRadius: 14,
     borderWidth: 1,
-    padding: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
   warningText: {
-    fontFamily: FONT.regular,
-    color: UI.danger,
+    color: '#B58900',
+    fontFamily: FONT.medium,
     fontSize: 12,
-    lineHeight: 17,
+    lineHeight: 16,
   },
   sectionLabel: {
-    fontFamily: FONT.bold,
-    color: UI.muted,
-    fontSize: 11,
-    letterSpacing: 0.3,
-    marginTop: 2,
+    color: SC.ink,
+    fontFamily: FONT.semibold,
+    fontSize: 13,
+    marginTop: 6,
   },
   chipRow: {
-    gap: 8,
+    gap: 6,
   },
   chip: {
-    backgroundColor: UI.soft,
-    borderColor: UI.line,
-    borderRadius: 999,
+    alignItems: 'center',
+    backgroundColor: CARD_BG,
+    borderColor: SC.accent,
+    borderRadius: 17,
     borderWidth: 1,
+    height: 34,
+    justifyContent: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 7,
   },
   chipText: {
+    color: SC.accent,
     fontFamily: FONT.semibold,
-    color: UI.ink,
-    fontSize: 12,
+    fontSize: 12.5,
   },
   row: {
     flexDirection: 'row',
     gap: 10,
+    marginTop: 6,
   },
   col: {
     flex: 1,
-    gap: 4,
+    gap: 6,
   },
   inputLabel: {
-    fontFamily: FONT.bold,
-    color: UI.ink,
-    fontSize: 12,
+    color: SC.ink,
+    fontFamily: FONT.semibold,
+    fontSize: 13,
   },
   input: {
-    fontFamily: FONT.regular,
-    backgroundColor: UI.page,
-    borderColor: UI.border,
+    backgroundColor: CARD_BG,
+    borderColor: BORDER_COLOR,
     borderRadius: 11,
     borderWidth: 1,
-    color: UI.ink,
+    color: SC.ink,
+    fontFamily: FONT.medium,
     fontSize: 14,
+    minHeight: 46,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
   radiusSection: {
     gap: 6,
+    marginTop: 6,
   },
   radiusHeader: {
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: 8,
+    justifyContent: 'space-between',
   },
   radiusPresetRow: {
     flexDirection: 'row',
     gap: 6,
   },
   radiusChip: {
-    backgroundColor: UI.soft,
-    borderColor: UI.line,
-    borderRadius: 999,
+    alignItems: 'center',
+    backgroundColor: CARD_BG,
+    borderColor: SC.accent,
+    borderRadius: 14,
     borderWidth: 1,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    height: 28,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
   },
   radiusChipActive: {
-    backgroundColor: UI.accent,
-    borderColor: UI.accent,
+    backgroundColor: SC.accent,
   },
   radiusChipText: {
-    fontFamily: FONT.bold,
-    color: UI.ink,
-    fontSize: 11,
+    color: SC.accent,
+    fontFamily: FONT.semibold,
+    fontSize: 12,
   },
   radiusChipTextActive: {
-    color: UI.onColor,
+    color: SC.white,
   },
-  errorBox: {
-    backgroundColor: UI.danger,
-    borderRadius: 11,
-    padding: 11,
-  },
-  errorText: {
-    fontFamily: FONT.regular,
-    color: UI.onColor,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  footerActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 6,
-  },
-  cancelBtn: {
-    alignItems: 'center',
-    borderColor: UI.border,
-    borderRadius: 12,
-    borderWidth: 1,
-    flex: 1,
-    justifyContent: 'center',
-    minHeight: 46,
-    padding: 12,
-  },
-  cancelBtnText: {
-    fontFamily: FONT.bold,
-    color: UI.ink,
-    fontSize: 14,
-  },
-  confirmBtn: {
-    alignItems: 'center',
-    backgroundColor: UI.accent,
-    borderRadius: 12,
-    flex: 1.5,
-    justifyContent: 'center',
-    minHeight: 46,
-    padding: 12,
-  },
-  confirmBtnText: {
-    fontFamily: FONT.bold,
-    color: UI.onColor,
-    fontSize: 14,
-  },
+  errorBox: { ...sheetStyles.errorBox },
+  errorText: { ...sheetStyles.error },
+  footerActions: { ...sheetStyles.actions, marginTop: 10 },
+  cancelBtn: { ...sheetStyles.button, ...sheetStyles.cancel },
+  cancelBtnText: { ...sheetStyles.cancelText },
+  confirmBtn: { ...sheetStyles.button, ...sheetStyles.confirm },
+  confirmBtnText: { ...sheetStyles.confirmText },
   pressed: { opacity: 0.72 },
   disabled: { opacity: 0.55 },
 });
