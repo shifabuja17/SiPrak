@@ -82,7 +82,7 @@ export default function DatePickerSheet({
           <View style={styles.handle} />
 
           <View style={styles.titleRow}>
-            <Text style={styles.title}>Pilih Tanggal</Text>
+            <Text style={styles.title} numberOfLines={1}>Pilih Tanggal</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Tampilkan semua tanggal"
@@ -207,14 +207,13 @@ const styles = StyleSheet.create({
   titleRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'center',
+    gap: 10,
   },
   title: {
     color: '#000000',
+    flex: 1,
     fontFamily: FONT.bold,
     fontSize: 18.5,
-    textAlign: 'center',
-    paddingHorizontal: 64,
   },
   resetButton: {
     borderColor: ACCENT,
@@ -223,8 +222,6 @@ const styles = StyleSheet.create({
     height: 32,
     justifyContent: 'center',
     paddingHorizontal: 12,
-    position: 'absolute',
-    right: 0,
   },
   resetActive: {
     backgroundColor: ACCENT,
