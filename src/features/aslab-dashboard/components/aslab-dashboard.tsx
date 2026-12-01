@@ -211,7 +211,7 @@ function SummaryTab({
     () =>
       data.sessions
         .filter((session) => session.status === 'berlangsung')
-        .sort((a, b) => (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0)),
+        .sort((a, b) => (b.start?.getTime() ?? 0) - (a.start?.getTime() ?? 0)),
     [data.sessions],
   );
 
@@ -284,7 +284,7 @@ function ScheduleTab({ data, now }: { data: AslabDashboardData; now: Date }) {
         .sort(
           (a, b) =>
             STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
-            (a.start?.getTime() ?? 0) - (b.start?.getTime() ?? 0),
+            (b.start?.getTime() ?? 0) - (a.start?.getTime() ?? 0),
         ),
     [data.sessions, range],
   );

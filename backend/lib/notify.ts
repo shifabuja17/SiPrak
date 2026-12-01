@@ -6,7 +6,8 @@ import { COLLECTIONS } from './firebase';
 /**
  * Push notification lewat Expo Push Service, memakai token yang sama dengan sistem
  * notifikasi Sprint 3 (`pushTokens/{uid}.tokens`). Expo meneruskan ke FCM/APNs.
- * Kegagalan kirim tidak pernah menggagalkan pembayaran: hanya dicatat di log.
+ * Setiap pesan juga disimpan ke riwayat notifikasi aplikasi (`notifications`), sehingga
+ * tetap terbaca walau push gagal. Kegagalan tidak pernah menggagalkan pembayaran.
  */
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
@@ -32,7 +33,25 @@ interface ExpoTicket {
   details?: { error?: string };
 }
 
+/** Riwayat notifikasi: bentuk dokumen sama dengan yang ditulis aplikasi. */
+async function saveToInbox(db: Firestore, uid: string, message: PushMessage): Promise<void> {
+  try {
+    await db.collection(COLLECTIONS.notifications).add({
+      userId: uid,
+      type: message.type,
+      title: message.title,
+      body: message.body,
+      data: message.data ?? {},
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (error) {
+    console.error('[siprak-payment] save notification history failed', error);
+  }
+}
+
 export async function notifyUser(db: Firestore, uid: string, message: PushMessage): Promise<void> {
+  await saveToInbox(db, uid, message);
   try {
     const snapshot = await db.collection(COLLECTIONS.pushTokens).doc(uid).get();
     const tokens = (snapshot.get('tokens') as unknown[] | undefined)?.filter(

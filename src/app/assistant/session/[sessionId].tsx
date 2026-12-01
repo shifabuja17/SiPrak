@@ -207,6 +207,11 @@ function AttendancePanel({
   );
   // Cari nama / NIM dan urutkan nama A-Z atau Z-A.
   const search = useMemberSearch(rows, (row) => row.record.nama, (row) => row.record.nim);
+  // Yang hadir selalu di atas; di dalam tiap kelompok tetap mengikuti urutan nama A-Z / Z-A.
+  const recapRows = useMemo(
+    () => [...search.filtered].sort((a, b) => Number(b.status === 'hadir') - Number(a.status === 'hadir')),
+    [search.filtered],
+  );
 
   /** Status yang dipilih dari dropdown langsung disimpan (tercatat oleh Asisten Praktikum). */
   async function changeStatus(record: SessionAttendanceRecap, current: AttendanceStatus, next: AttendanceStatus) {
@@ -250,7 +255,7 @@ function AttendancePanel({
         <MemberSearchBar query={search.query} onQuery={search.setQuery} sort={search.sort} onSort={search.setSort} />
       </View>
       <PagedList
-        items={search.filtered}
+        items={recapRows}
         keyOf={(row) => row.record.uid}
         estimatedHeight={56}
         min={2}
@@ -258,6 +263,7 @@ function AttendancePanel({
         empty={search.query ? 'Tidak ada praktikan yang cocok' : 'Belum ada praktikan yang terdaftar di kelas ini'}
         renderItem={({ record, status }, onLayout) => {
           const style = STATUS_STYLE[status];
+          const statusLabel = status === 'hadir' && record.isLate ? 'Hadir (Telat)' : style.label;
           // Izin dari pengajuan yang sudah diterima hanya berubah lewat keputusan izin.
           const lockedByLeave = excused.has(record.uid);
           return (
@@ -283,7 +289,7 @@ function AttendancePanel({
                       ? `Status kehadiran ${record.nama} (izin dari pengajuan yang diterima)`
                       : `Status kehadiran ${record.nama}`
                   }
-                  label={style.label}
+                  label={statusLabel}
                   options={STATUS_OPTIONS}
                   value={status}
                   tint={style.color}

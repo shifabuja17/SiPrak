@@ -240,7 +240,7 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
   let statusValue: string;
   let statusColor: string | undefined;
   if (attended) {
-    statusValue = isOpen ? 'Sudah Presensi' : 'Hadir';
+    statusValue = attendance?.isLate ? 'Hadir (Telat)' : isOpen ? 'Sudah Presensi' : 'Hadir';
     statusColor = C.green;
   } else if (markedAbsent) {
     statusValue = 'Tidak Hadir';

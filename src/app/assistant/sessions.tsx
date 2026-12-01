@@ -168,9 +168,8 @@ const STATUS_RANK: Record<PracticumSession['status'], number> = { dibuka: 0, dij
 function compareSessions(a: PracticumSession, b: PracticumSession): number {
   const rank = STATUS_RANK[a.status] - STATUS_RANK[b.status];
   if (rank !== 0) return rank;
-  const timeA = a.waktuMulai?.getTime() ?? Number.MAX_SAFE_INTEGER;
-  const timeB = b.waktuMulai?.getTime() ?? Number.MAX_SAFE_INTEGER;
-  return a.status === 'ditutup' ? timeB - timeA : timeA - timeB;
+  // Dalam tiap status: terbaru ke terlama.
+  return (b.waktuMulai?.getTime() ?? 0) - (a.waktuMulai?.getTime() ?? 0);
 }
 
 /** Label isian form sesi: tanda * merah untuk wajib, "(Opsional)" abu-abu. */

@@ -897,6 +897,20 @@ service cloud.firestore {
           && get(recipientMember).data.aktif == true;
       }
 
+      // Tagihan denda baru: Praktikan mencatat notifikasi untuk dirinya sendiri,
+      // hanya untuk tagihan yang memang miliknya.
+      function validFineCreatedNotice() {
+        let fineId = request.resource.data.data.get('fineId', '');
+        let finePath = /databases/$(database)/documents/fines/$(fineId);
+        return isPraktikan()
+          && request.resource.data.type == 'fine_created'
+          && request.resource.data.userId == request.auth.uid
+          && fineId is string
+          && fineId.size() > 0
+          && exists(finePath)
+          && get(finePath).data.get('userId', '') == request.auth.uid;
+      }
+
       allow create: if validInboxShape()
         && (
           (isAsisten()
@@ -905,6 +919,7 @@ service cloud.firestore {
               'attendance_updated', 'class_joined'
             ])
           || validLeaveSubmittedNotice()
+          || validFineCreatedNotice()
         );
 
       allow update: if signedIn()

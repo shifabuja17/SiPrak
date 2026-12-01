@@ -57,6 +57,8 @@ export interface HistoryEntry {
   recordedTime: string | null;
   /** Siapa yang mencatat kehadiran; kosong bila tidak hadir. */
   recordedBy: 'Praktikan' | 'Asisten Praktikum' | null;
+  /** Hadir tetapi melewati toleransi keterlambatan. */
+  late?: boolean;
   /** Inisial mata kuliah, mis. "PPK". */
   classKey: string;
   /** Tanggal sesi "YYYY-MM-DD" (WIB). */
@@ -155,6 +157,7 @@ export function buildHistoryEntries(
       list.push({
         ...base,
         kind: 'hadir',
+        late: attendance.isLate === true,
         recordedTime: formatAttendanceTimeWIB(byAsprak ? (attendance.correctedAt ?? attendance.waktu) : attendance.waktu),
         recordedBy: byAsprak ? 'Asisten Praktikum' : 'Praktikan',
       });
@@ -349,7 +352,7 @@ function HistoryCard({
   onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { session } = entry;
-  const chip = CHIP[entry.kind];
+  const chip = entry.kind === 'hadir' && entry.late ? { ...CHIP.hadir, label: 'HADIR (TELAT)' } : CHIP[entry.kind];
 
   return (
     <View

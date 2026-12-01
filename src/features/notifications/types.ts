@@ -15,7 +15,8 @@ export type NotificationEventType =
   | 'leave_rejected'
   | 'attendance_updated'
   | 'class_joined'
-  | 'leave_submitted';
+  | 'leave_submitted'
+  | 'fine_created';
 
 export interface NotificationPayload {
   type: NotificationEventType;

@@ -31,9 +31,10 @@ function sortSessions(sessions: PraktikanSession[]): PraktikanSession[] {
   return [...sessions].sort((a, b) => {
     const statusDiff = STATUS_SORT_ORDER[a.status] - STATUS_SORT_ORDER[b.status];
     if (statusDiff !== 0) return statusDiff;
-    const aTime = a.waktuMulai?.getTime() ?? Number.MAX_SAFE_INTEGER;
-    const bTime = b.waktuMulai?.getTime() ?? Number.MAX_SAFE_INTEGER;
-    if (aTime !== bTime) return aTime - bTime;
+    // Terbaru ke terlama.
+    const aTime = a.waktuMulai?.getTime() ?? 0;
+    const bTime = b.waktuMulai?.getTime() ?? 0;
+    if (aTime !== bTime) return bTime - aTime;
     return a.practicumName.localeCompare(b.practicumName, 'id');
   });
 }

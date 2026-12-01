@@ -26,4 +26,5 @@ export const COLLECTIONS = {
   sessions: 'sessions',
   users: 'users',
   pushTokens: 'pushTokens',
+  notifications: 'notifications',
 } as const;

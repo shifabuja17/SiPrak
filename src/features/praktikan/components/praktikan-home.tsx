@@ -237,7 +237,7 @@ export default function PraktikanHome({
     () =>
       sessions
         .filter((s) => sessionDayKey(s) === selectedDay)
-        .sort((a, b) => (a.waktuMulai?.getTime() ?? 0) - (b.waktuMulai?.getTime() ?? 0)),
+        .sort((a, b) => (b.waktuMulai?.getTime() ?? 0) - (a.waktuMulai?.getTime() ?? 0)),
     [sessions, selectedDay],
   );
   const pageCount = Math.max(1, Math.ceil(daySessions.length / pageSize));

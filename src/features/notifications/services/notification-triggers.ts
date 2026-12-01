@@ -276,3 +276,41 @@ export async function notifyLeaveSubmitted(input: {
     return failedResult('Notifikasi pengajuan izin gagal diproses.');
   }
 }
+
+// ==========================================
+// TAGIHAN DENDA BARU (PRAKTIKAN TERLAMBAT)
+// ==========================================
+
+function rupiah(amount: number): string {
+  return `Rp${Math.round(amount).toLocaleString('id-ID')}`;
+}
+
+/**
+ * Dikirim oleh aplikasi Praktikan sendiri tepat setelah presensi terlambat menghasilkan
+ * tagihan: riwayat notifikasi + push ke perangkatnya (token milik sendiri boleh dibaca).
+ */
+export async function notifyFineCreated(input: {
+  uid: string;
+  fineId: string;
+  sessionId: string;
+  amount: number;
+}): Promise<NotificationDispatchResult> {
+  try {
+    let what = 'sesi praktikum';
+    try {
+      const info = await describeSession(input.sessionId);
+      if (info) what = `${info.practicumName} (${info.meeting})`;
+    } catch {
+      // Nama sesi hanya pelengkap pesan.
+    }
+    return await dispatch([input.uid], {
+      type: 'fine_created',
+      title: 'Tagihan denda baru',
+      body: `Kamu terlambat presensi di ${what}. Denda ${rupiah(input.amount)} bisa dibayar dari halaman Tagihan.`,
+      data: { fineId: input.fineId, sessionId: input.sessionId },
+    });
+  } catch (error) {
+    console.warn('Notifikasi tagihan baru gagal:', error);
+    return failedResult('Notifikasi tagihan baru gagal diproses.');
+  }
+}

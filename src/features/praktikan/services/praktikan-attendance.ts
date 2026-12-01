@@ -8,6 +8,7 @@ import {
   type DocumentReference,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { notifyFineCreated } from '@/features/notifications/services/notification-triggers';
 
 import {
   mapPraktikanFirestoreError,
@@ -612,6 +613,9 @@ export async function submitPraktikanAttendance({
   // waktu server menetapkan terlambat tetapi nominal tidak valid.
   let missingFineConfiguration = false;
 
+  // Nominal denda yang ikut tertulis pada percobaan yang berhasil (null = tidak terlambat).
+  let createdFineAmount: number | null = null;
+
   // ----------------------------------------
   // FUNGSI TRANSAKSI PRESENSI
   // ----------------------------------------
@@ -619,6 +623,7 @@ export async function submitPraktikanAttendance({
   const writeAttendanceAttempt = async (
     candidateIsLate: boolean,
   ): Promise<void> => {
+    createdFineAmount = null;
     await runTransaction(db, async (transaction) => {
       // Semua data harus dibaca sebelum transaksi mulai menulis.
       const [latestSession, latestAttendance] = await Promise.all([
@@ -718,6 +723,7 @@ export async function submitPraktikanAttendance({
       // ------------------------------------
 
       if (candidateIsLate && validNominalDenda) {
+        createdFineAmount = latestNominalDenda;
         transaction.set(fineRef, {
           // ID dokumen presensi.
           attendanceId: trimmedUid,
@@ -801,6 +807,12 @@ export async function submitPraktikanAttendance({
       throw resolvedError;
     }
   }
+
+  // Terlambat: beri tahu Praktikan bahwa tagihan denda baru sudah dibuat.
+  if (createdFineAmount !== null) {
+    void notifyFineCreated({ uid: trimmedUid, fineId, sessionId: trimmedSessionId, amount: createdFineAmount });
+  }
+
   return {
     lab,
     check,

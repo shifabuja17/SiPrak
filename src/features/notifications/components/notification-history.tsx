@@ -64,6 +64,16 @@ function chipFor(type: string): { label: string; color: string } {
       return { label: 'KEHADIRAN', color: C.accent };
     case 'class_joined':
       return { label: 'KELAS', color: C.sky };
+    case 'payment_success':
+      return { label: 'PEMBAYARAN LUNAS', color: C.green };
+    case 'payment_pending':
+      return { label: 'MENUNGGU BAYAR', color: C.yellow };
+    case 'payment_failed':
+      return { label: 'PEMBAYARAN GAGAL', color: C.red };
+    case 'payment_expired':
+      return { label: 'KEDALUWARSA', color: C.red };
+    case 'fine_created':
+      return { label: 'TAGIHAN BARU', color: C.yellow };
     case 'leave_submitted':
       return { label: 'IZIN BARU', color: C.yellow };
     default:
