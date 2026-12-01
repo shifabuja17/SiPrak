@@ -45,7 +45,7 @@ import { wibDayKey } from '@/components/common/session-schedule';
 import DateTimeField from '@/components/common/DateTimeField';
 import Dropdown from '@/components/common/Dropdown';
 import { courseKeyFromCode } from '@/features/academic/mappers';
-import { sessionOpenBlockReason } from '@/features/academic/session-timing';
+import { findOverlappingSession, sessionOpenBlockReason } from '@/features/academic/session-timing';
 import type { Jadwal } from '@/features/academic/types';
 import {
   createSession,
@@ -86,6 +86,8 @@ interface SessionForm {
   sessionNote: string;
   /** Tanggal pertemuan (bagian jam diabaikan). */
   tanggal: Date;
+  /** Tanggal jadwal reguler yang digantikan; tidak berubah saat tanggal sesi dipindah. */
+  occurrenceDate: Date | null;
   /** Jam mulai & selesai (bagian tanggal diabaikan). */
   jamMulai: Date;
   jamSelesai: Date;
@@ -102,12 +104,12 @@ function clockOn(date: Date, hhmm: string): Date {
 function timesFromJadwal(jadwal: Jadwal | null) {
   const today = startOfDay(new Date());
   if (!jadwal) {
-    return { tanggal: today, jamMulai: clockOn(today, '07:00'), jamSelesai: clockOn(today, '09:00') };
+    return { tanggal: today, occurrenceDate: null, jamMulai: clockOn(today, '07:00'), jamSelesai: clockOn(today, '09:00') };
   }
   const target = jadwal.hari % 7;
   const tanggal = new Date(today);
   tanggal.setDate(today.getDate() + ((target - today.getDay() + 7) % 7));
-  return { tanggal, jamMulai: clockOn(tanggal, jadwal.jamMulai), jamSelesai: clockOn(tanggal, jadwal.jamSelesai) };
+  return { tanggal, occurrenceDate: startOfDay(tanggal), jamMulai: clockOn(tanggal, jadwal.jamMulai), jamSelesai: clockOn(tanggal, jadwal.jamSelesai) };
 }
 
 function createEmptyForm(): SessionForm {
@@ -292,7 +294,12 @@ export default function AssistantSessionsScreen() {
       labId: record.labId || kelas?.labId || '',
       sessionNote: record.catatan,
       ...(record.waktuMulai && record.waktuSelesai
-        ? { tanggal: startOfDay(record.waktuMulai), jamMulai: record.waktuMulai, jamSelesai: record.waktuSelesai }
+        ? {
+            tanggal: startOfDay(record.waktuMulai),
+            occurrenceDate: record.occurrenceDate,
+            jamMulai: record.waktuMulai,
+            jamSelesai: record.waktuSelesai,
+          }
         : timesFromJadwal(kelas?.jadwal ?? null)),
     });
     setModalError('');
@@ -312,6 +319,10 @@ export default function AssistantSessionsScreen() {
   // ==========================================
 
   async function handleSave() {
+    if (loading || contextError) {
+      setModalError(contextError || 'Data sesi masih dimuat. Tunggu sampai selesai sebelum menyimpan jadwal.');
+      return;
+    }
     if (!profile?.uid) {
       setModalError('Identitas Asisten tidak ditemukan.');
       return;
@@ -345,6 +356,25 @@ export default function AssistantSessionsScreen() {
       return;
     }
 
+    // Cegah Asprak menjadwalkan dua sesi yang waktunya bertumpang tindih.
+    // sessionRecords berisi sesi dari seluruh kelas yang sedang diampu Asprak.
+    const conflict = findOverlappingSession(
+      { waktuMulai, waktuSelesai },
+      sessionRecords,
+      editingId ?? undefined,
+    );
+    if (conflict) {
+      const conflictMeeting = `Pertemuan ${conflict.pertemuanKe}${conflict.materi ? `: ${conflict.materi}` : ''}`;
+      const conflictTime =
+        conflict.waktuMulai && conflict.waktuSelesai
+          ? formatSessionTimeRange(conflict.waktuMulai, conflict.waktuSelesai)
+          : '';
+      setModalError(
+        `Jadwal bentrok dengan ${className(conflict.classId)} (${conflictMeeting}${conflictTime ? `, ${conflictTime}` : ''}). Satu Asprak tidak dapat bertugas pada dua sesi dengan waktu yang tumpang tindih.`,
+      );
+      return;
+    }
+
     try {
       setSaving(true);
       setModalError('');
@@ -369,7 +399,7 @@ export default function AssistantSessionsScreen() {
         setPageMessage(withNotificationNote('Sesi berhasil diperbarui.', notifyResult));
       } else {
         await createSession(
-          { classId: form.classId, pertemuanKe, materi: form.moduleTitle, waktuMulai, waktuSelesai, catatan: form.sessionNote, labId: form.labId },
+          { classId: form.classId, pertemuanKe, materi: form.moduleTitle, waktuMulai, waktuSelesai, occurrenceDate: form.occurrenceDate, catatan: form.sessionNote, labId: form.labId },
           profile.uid,
         );
         setPageMessage('Sesi berhasil ditambahkan.');

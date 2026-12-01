@@ -125,6 +125,50 @@ service cloud.firestore {
       return get(sessionPath(sessionId)).data;
     }
 
+    function assistantSessionLockPath(uid) {
+      return /databases/$(database)/documents/assistantSessionLocks/$(uid);
+    }
+
+    // Pembukaan sesi dan penulisan lock harus berada dalam transaksi yang sama.
+    function hasAssistantSessionLock(sessionId, uid) {
+      let lockPath = assistantSessionLockPath(uid);
+      return existsAfter(lockPath)
+        && getAfter(lockPath).data.get('uid', '') == uid
+        && getAfter(lockPath).data.get('sessionId', '') == sessionId;
+    }
+
+    function validAssistantSessionLock(uid) {
+      return request.resource.data.keys().hasOnly([
+          'uid', 'sessionId', 'classId', 'waktuMulai', 'waktuSelesai', 'updatedAt'
+        ])
+        && request.resource.data.get('uid', '') == uid
+        && request.resource.data.get('sessionId', '') is string
+        && request.resource.data.get('classId', '') is string
+        && request.resource.data.get('waktuMulai', null) is timestamp
+        && (
+          request.resource.data.get('waktuSelesai', null) == null
+          || request.resource.data.waktuSelesai is timestamp
+        )
+        && request.resource.data.get('updatedAt', null) == request.time
+        && existsAfter(sessionPath(request.resource.data.sessionId))
+        && getAfter(sessionPath(request.resource.data.sessionId)).data.get('status', '') == 'dibuka'
+        && getAfter(sessionPath(request.resource.data.sessionId)).data.get('openedBy', '') == uid
+        && getAfter(sessionPath(request.resource.data.sessionId)).data.get('classId', '') == request.resource.data.classId
+        && getAfter(sessionPath(request.resource.data.sessionId)).data.get('waktuMulai', null) == request.resource.data.waktuMulai
+        && getAfter(sessionPath(request.resource.data.sessionId)).data.get('waktuSelesai', null) == request.resource.data.get('waktuSelesai', null);
+    }
+
+    // Lock hanya boleh diganti setelah sesi sebelumnya ditutup atau jam selesainya lewat.
+    function previousAssistantSessionLockIsAvailable() {
+      let previousSessionPath = sessionPath(resource.data.get('sessionId', ''));
+      return !exists(previousSessionPath)
+        || get(previousSessionPath).data.get('status', '') != 'dibuka'
+        || (
+          get(previousSessionPath).data.get('waktuSelesai', null) is timestamp
+          && request.time >= get(previousSessionPath).data.waktuSelesai
+        );
+    }
+
     function sessionClassId(sessionId) {
       return sessionDoc(sessionId).get('classId', '');
     }
@@ -170,7 +214,7 @@ service cloud.firestore {
 
     // Saat dibuka: kebijakan mata kuliah dibekukan ke sesi dan pembuka dicatat.
     // Setelahnya kebijakan & penanda buka/tutup tidak boleh diubah lagi.
-    function validSessionLifecycleFields() {
+    function validSessionLifecycleFields(sessionId) {
       let previousStatus = resource.data.get('status', '');
       let nextStatus = request.resource.data.get('status', '');
       let mk = mataKuliahOfClass(resource.data.classId);
@@ -183,6 +227,7 @@ service cloud.firestore {
           && request.resource.data.nominalDenda == mk.nominalDenda
           && request.resource.data.openedAt == request.time
           && request.resource.data.openedBy == request.auth.uid
+          && hasAssistantSessionLock(sessionId, request.auth.uid)
           && !changed().hasAny(['closedAt', 'closedBy'])
           // Hanya bisa dibuka di dalam jam sesi (toleransi 1 menit untuk selisih jam perangkat).
           && resource.data.get('waktuMulai', null) is timestamp
@@ -466,6 +511,20 @@ service cloud.firestore {
     }
 
     // ==========================================
+    // LOCK SESI ASISTEN PER PENGGUNA
+    // ==========================================
+
+    match /assistantSessionLocks/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && validAssistantSessionLock(uid);
+      allow update: if isOwner(uid)
+        && validAssistantSessionLock(uid)
+        && previousAssistantSessionLockIsAvailable();
+      // Lock lama akan diganti saat Asprak membuka sesi berikutnya.
+      allow delete: if false;
+    }
+
+    // ==========================================
     // SESSIONS
     // ==========================================
 
@@ -484,6 +543,7 @@ service cloud.firestore {
         && request.resource.data.status == 'dijadwalkan'
         && request.resource.data.hasAttendance == false
         && request.resource.data.createdBy == request.auth.uid
+        && (!request.resource.data.keys().hasAny(['occurrenceDate']) || request.resource.data.occurrenceDate is timestamp)
         && !request.resource.data.keys().hasAny(['gracePeriodMenit', 'nominalDenda', 'openedAt', 'openedBy', 'closedAt', 'closedBy']);
 
       allow update: if (
@@ -491,13 +551,14 @@ service cloud.firestore {
           && !changed().hasAny(['classId', 'pertemuanKe', 'createdBy', 'createdAt', 'hasAttendance'])
           && validStatusSesi(request.resource.data.get('status', ''))
           && validSessionStatusTransition()
-          && validSessionLifecycleFields()
+          && validSessionLifecycleFields(sessionId)
           // Materi, waktu, dan ruangan hanya bisa diubah sebelum sesi dibuka.
           && (
             resource.data.status == 'dijadwalkan'
-            || !changed().hasAny(['materi', 'waktuMulai', 'waktuSelesai', 'labId'])
+            || !changed().hasAny(['materi', 'waktuMulai', 'waktuSelesai', 'occurrenceDate', 'labId'])
           )
           && (!changed().hasAny(['labId']) || exists(roomPath(request.resource.data.labId)))
+          && (!changed().hasAny(['occurrenceDate']) || request.resource.data.occurrenceDate is timestamp)
         ) || validAttendanceFlagUpdate(sessionId) || validAutoCloseUpdate();
 
       allow delete: if canManageClass(resource.data.get('classId', ''))

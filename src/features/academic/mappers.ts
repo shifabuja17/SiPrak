@@ -93,6 +93,7 @@ export function mapSession(id: string, data: DocumentData): Session {
     materi: readString(data.materi) ?? '',
     waktuMulai: toDateOrNull(data.waktuMulai),
     waktuSelesai: toDateOrNull(data.waktuSelesai),
+    occurrenceDate: toDateOrNull(data.occurrenceDate),
     status: readStatus(data.status),
     gracePeriodMenit: readNumber(data.gracePeriodMenit),
     nominalDenda: readNumber(data.nominalDenda),

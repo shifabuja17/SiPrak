@@ -6,6 +6,7 @@
  *   classes/{classId}                kelas praktikum: mata kuliah + kelas + ruangan + jadwal
  *   classMembers/{classId}_{uid}     anggota kelas: praktikan / asprak
  *   sessions/{classId}_P{nn}         pertemuan; kebijakan denda dibekukan saat dibuka
+ *   assistantSessionLocks/{uid}      lock agar satu asisten hanya membuka satu sesi aktif
  */
 
 export const COLLECTIONS = {
@@ -14,6 +15,7 @@ export const COLLECTIONS = {
   classes: 'classes',
   classMembers: 'classMembers',
   sessions: 'sessions',
+  assistantSessionLocks: 'assistantSessionLocks',
 } as const;
 
 export interface MataKuliah {
@@ -85,6 +87,8 @@ export interface Session {
   materi: string;
   waktuMulai: Date | null;
   waktuSelesai: Date | null;
+  /** Tanggal jadwal reguler yang digantikan sesi ini; tetap sama saat Asprak memindahkan sesi. */
+  occurrenceDate: Date | null;
   status: SessionStatus;
   /** Dibekukan dari mata kuliah saat sesi dibuka. */
   gracePeriodMenit: number | null;
