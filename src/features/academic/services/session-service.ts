@@ -263,14 +263,56 @@ function isPermissionDenied(error: unknown): boolean {
  */
 export async function openSession(id: string, openedBy: string, catatan?: string): Promise<void> {
   const sessionRef = doc(db, COLLECTIONS.sessions, id);
+  // Satu dokumen lock per UID membuat dua pembukaan dari perangkat berbeda
+  // tetap terserialisasi oleh transaksi Firestore.
+  const lockRef = doc(db, COLLECTIONS.assistantSessionLocks, openedBy);
+
   try {
+    // Pemeriksaan awal ini juga menangkap sesi aktif yang dibuka sebelum fitur lock
+    // diterapkan. Lock di dalam transaksi tetap menjadi pengaman utama untuk race condition.
+    const previouslyOpened = await getDocs(
+      query(collection(db, COLLECTIONS.sessions), where('openedBy', '==', openedBy)),
+    );
+    const legacyActiveSession = previouslyOpened.docs
+      .map((item) => mapSession(item.id, item.data()))
+      .find(
+        (item) => item.id !== id && item.status === 'dibuka',
+      );
+
+    if (legacyActiveSession) {
+      throw new Error(
+        `Masih ada sesi yang berstatus dibuka: Pertemuan ${legacyActiveSession.pertemuanKe} di kelas ${legacyActiveSession.classId}. Tutup sesi tersebut atau tunggu sampai sesi otomatis ditutup sebelum membuka sesi lain.`,
+      );
+    }
+
     await runTransaction(db, async (tx) => {
-      const sessionSnap = await tx.get(sessionRef);
+      const [sessionSnap, lockSnap] = await Promise.all([tx.get(sessionRef), tx.get(lockRef)]);
       if (!sessionSnap.exists()) throw new Error('Sesi tidak ditemukan.');
       const session = mapSession(sessionSnap.id, sessionSnap.data());
       if (session.status !== 'dijadwalkan') throw new Error('Hanya sesi yang belum dibuka yang dapat dimulai.');
       const blocked = sessionOpenBlockReason(session);
       if (blocked) throw new Error(blocked);
+
+      // Jika lock masih menunjuk sesi lain yang aktif, Asprak harus menutupnya dulu.
+      // Lock lama yang menunjuk sesi selesai/ditutup boleh dipakai kembali.
+      if (lockSnap.exists()) {
+        const previousSessionId = lockSnap.data().sessionId;
+        if (typeof previousSessionId === 'string' && previousSessionId && previousSessionId !== id) {
+          const previousSessionSnap = await tx.get(doc(db, COLLECTIONS.sessions, previousSessionId));
+          if (previousSessionSnap.exists()) {
+            const previousSession = mapSession(previousSessionSnap.id, previousSessionSnap.data());
+            const stillInProgress =
+              previousSession.status === 'dibuka' &&
+              (!previousSession.waktuSelesai || previousSession.waktuSelesai.getTime() > Date.now());
+
+            if (stillInProgress) {
+              throw new Error(
+                `Kamu masih membuka sesi Pertemuan ${previousSession.pertemuanKe} di kelas ${previousSession.classId}. Tutup sesi tersebut terlebih dahulu sebelum membuka sesi lain.`,
+              );
+            }
+          }
+        }
+      }
 
       const classSnap = await tx.get(doc(db, COLLECTIONS.classes, session.classId));
       if (!classSnap.exists()) throw new Error('Kelas sesi ini tidak ditemukan.');
@@ -290,12 +332,20 @@ export async function openSession(id: string, openedBy: string, catatan?: string
         ...(catatan !== undefined ? { catatan: catatan.trim() } : {}),
         updatedAt: serverTimestamp(),
       });
+      tx.set(lockRef, {
+        uid: openedBy,
+        sessionId: id,
+        classId: session.classId,
+        waktuMulai: session.waktuMulai,
+        waktuSelesai: session.waktuSelesai,
+        updatedAt: serverTimestamp(),
+      });
       setQrTokenInTransaction(tx, id);
     });
   } catch (error) {
     if (isPermissionDenied(error)) {
       throw new Error(
-        'Sesi ditolak dibuka. Pastikan sekarang sudah masuk jam sesi dan belum lewat jam selesainya (menurut jam server), lalu coba lagi.',
+        'Sesi ditolak oleh aturan Firestore. Pastikan jadwal masih berlaku dan tidak ada sesi lain yang sedang kamu buka, lalu coba lagi.',
       );
     }
     throw error;

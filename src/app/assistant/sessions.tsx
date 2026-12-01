@@ -45,7 +45,7 @@ import { wibDayKey } from '@/components/common/session-schedule';
 import DateTimeField from '@/components/common/DateTimeField';
 import Dropdown from '@/components/common/Dropdown';
 import { courseKeyFromCode } from '@/features/academic/mappers';
-import { sessionOpenBlockReason } from '@/features/academic/session-timing';
+import { findOverlappingSession, sessionOpenBlockReason } from '@/features/academic/session-timing';
 import type { Jadwal } from '@/features/academic/types';
 import {
   createSession,
@@ -312,6 +312,10 @@ export default function AssistantSessionsScreen() {
   // ==========================================
 
   async function handleSave() {
+    if (loading || contextError) {
+      setModalError(contextError || 'Data sesi masih dimuat. Tunggu sampai selesai sebelum menyimpan jadwal.');
+      return;
+    }
     if (!profile?.uid) {
       setModalError('Identitas Asisten tidak ditemukan.');
       return;
@@ -342,6 +346,25 @@ export default function AssistantSessionsScreen() {
     }
     if (waktuSelesai <= waktuMulai) {
       setModalError('Jam selesai harus setelah jam mulai.');
+      return;
+    }
+
+    // Cegah Asprak menjadwalkan dua sesi yang waktunya bertumpang tindih.
+    // sessionRecords berisi sesi dari seluruh kelas yang sedang diampu Asprak.
+    const conflict = findOverlappingSession(
+      { waktuMulai, waktuSelesai },
+      sessionRecords,
+      editingId ?? undefined,
+    );
+    if (conflict) {
+      const conflictMeeting = `Pertemuan ${conflict.pertemuanKe}${conflict.materi ? `: ${conflict.materi}` : ''}`;
+      const conflictTime =
+        conflict.waktuMulai && conflict.waktuSelesai
+          ? formatSessionTimeRange(conflict.waktuMulai, conflict.waktuSelesai)
+          : '';
+      setModalError(
+        `Jadwal bentrok dengan ${className(conflict.classId)} (${conflictMeeting}${conflictTime ? `, ${conflictTime}` : ''}).`,
+      );
       return;
     }
 

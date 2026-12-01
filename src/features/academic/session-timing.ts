@@ -1,5 +1,7 @@
 import { formatClock, formatSessionDate } from '@/utils/session-time';
 
+import type { Session } from './types';
+
 /**
  * Aturan waktu sesi (dicerminkan di firestore.rules):
  * - Sesi hanya bisa dibuka antara `waktuMulai` dan `waktuSelesai`.
@@ -38,4 +40,33 @@ export function isSessionOverdue(
   now = Date.now(),
 ): boolean {
   return session.status === 'dibuka' && !!session.waktuSelesai && now >= session.waktuSelesai.getTime();
+}
+
+/**
+ * Mencari sesi lain milik Asprak yang jadwalnya bertumpang tindih.
+ * Sesi yang sudah ditutup atau sudah melewati jam selesai tidak dihitung lagi.
+ * Batas akhir bersifat eksklusif: sesi 09.00–11.00 tidak bentrok dengan 11.00–13.00.
+ */
+export function findOverlappingSession(
+  candidate: Pick<Session, 'waktuMulai' | 'waktuSelesai'>,
+  sessions: readonly Session[],
+  excludedSessionId?: string,
+  now = Date.now(),
+): Session | null {
+  const candidateStart = candidate.waktuMulai?.getTime();
+  const candidateEnd = candidate.waktuSelesai?.getTime();
+
+  if (candidateStart == null || candidateEnd == null || candidateEnd <= candidateStart) return null;
+
+  return (
+    sessions.find((session) => {
+      if (session.id === excludedSessionId || session.status === 'ditutup') return false;
+
+      const otherStart = session.waktuMulai?.getTime();
+      const otherEnd = session.waktuSelesai?.getTime();
+      if (otherStart == null || otherEnd == null || otherEnd <= otherStart || otherEnd <= now) return false;
+
+      return candidateStart < otherEnd && otherStart < candidateEnd;
+    }) ?? null
+  );
 }
