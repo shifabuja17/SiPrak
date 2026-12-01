@@ -1,4 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
+
+import { notifyAttendanceUpdated } from '@/features/notifications/services/notification-triggers';
 import { useMemo, useState } from 'react';
 import { Alert, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -92,11 +94,14 @@ function goBack() {
  * Pengajuan Izin. Sesi yang sedang berlangsung langsung membuka QR.
  */
 export default function AssistantSessionDetailScreen() {
-  const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
+  const { sessionId, tab } = useLocalSearchParams<{ sessionId: string; tab?: string }>();
   const insets = useSafeAreaInsets();
   const { sessions, loading } = useAssistantSessions();
   const session = sessions.find((item) => item.id === sessionId) ?? null;
-  const [section, setSection] = useState<Section | null>(null);
+  // `tab` dari notifikasi (mis. pengajuan izin baru membuka tab Pengajuan Izin).
+  const [section, setSection] = useState<Section | null>(
+    tab === 'qr' || tab === 'kehadiran' || tab === 'izin' ? tab : null,
+  );
   const activeSection: Section = section ?? (session?.status === 'dibuka' ? 'qr' : 'kehadiran');
 
   const { records, loading: recordsLoading, error: recordsError } = useSessionAttendance(sessionId, session?.classId);
@@ -222,6 +227,7 @@ function AttendancePanel({
         // Alasan bawaan untuk riwayat audit (wajib menurut rules).
         reason: DEFAULT_REASON[next],
       });
+      void notifyAttendanceUpdated({ uid: record.uid, sessionId: session.id, status: next });
     } catch (correctionError) {
       Alert.alert(
         'Gagal Mengubah Status',

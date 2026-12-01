@@ -13,6 +13,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { notifyLeaveSubmitted } from '@/features/notifications/services/notification-triggers';
 
 import { db } from '@/lib/firebase';
 import type {
@@ -486,6 +487,7 @@ export async function submitPraktikanLeaveRequest(
       }
       throw mapPraktikanFirestoreError(error);
     }
+    void notifyLeaveSubmitted({ sessionId, praktikanName: nama });
     return;
   }
 
@@ -516,6 +518,8 @@ export async function submitPraktikanLeaveRequest(
 
     throw mapPraktikanFirestoreError(error);
   }
+  // Riwayat notifikasi untuk Asprak kelas ini (gagal kirim tidak membatalkan pengajuan).
+  void notifyLeaveSubmitted({ sessionId, praktikanName: nama });
 }
 
 /**

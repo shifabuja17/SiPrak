@@ -16,6 +16,7 @@ import {
 import type { ClassMember, ClassMemberRole, PracticumClass } from '@/features/academic/types';
 import { ASPRAK_COLORS as C, EmptyNote } from '@/features/assistant/components/asprak-ui';
 import type { LookupUserRecord } from '@/features/bulk';
+import { notifyClassJoined } from '@/features/notifications/services/notification-triggers';
 
 const ROLE_LABEL: Record<ClassMemberRole, string> = { praktikan: 'Praktikan', asprak: 'Asprak' };
 const ROLE_ACCOUNT: Record<ClassMemberRole, LookupUserRecord['role']> = { praktikan: 'PRAKTIKAN', asprak: 'ASPRAK' };
@@ -132,6 +133,7 @@ function Content({
     setError('');
     try {
       await (role === 'praktikan' ? addSinglePraktikan : addSingleAsprak)(kelas.id, user.uid);
+      void notifyClassJoined({ uids: [user.uid], role, className: kelas.kode });
       await refreshMembers();
       setNotice(`${user.nama || user.email} ditambahkan ke ${kelas.kode}.`);
     } catch (err) {

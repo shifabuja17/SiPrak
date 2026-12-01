@@ -452,7 +452,9 @@ service cloud.firestore {
     match /classMembers/{memberId} {
       allow read: if isAslab()
         || (signedIn() && resource.data.userId == request.auth.uid)
-        || isAsprakOfClass(resource.data.classId);
+        || isAsprakOfClass(resource.data.classId)
+        // Praktikan boleh melihat siapa Asprak kelasnya (untuk notifikasi pengajuan izin).
+        || (resource.data.peran == 'asprak' && isPraktikanOfClass(resource.data.classId));
 
       allow create, update: if isAslab()
         && memberId == request.resource.data.classId + '_' + request.resource.data.userId
@@ -806,18 +808,43 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow read: if signedIn() && resource.data.userId == request.auth.uid;
 
-      allow create: if isAsisten()
-        && request.resource.data.keys().hasOnly(['userId', 'type', 'title', 'body', 'data', 'read', 'createdAt'])
-        && request.resource.data.keys().hasAll(['userId', 'type', 'title', 'body', 'data', 'read', 'createdAt'])
-        && request.resource.data.userId is string
-        && request.resource.data.type in ['session_opened', 'schedule_changed', 'leave_accepted', 'leave_rejected']
-        && request.resource.data.title is string
-        && request.resource.data.title.size() <= 120
-        && request.resource.data.body is string
-        && request.resource.data.body.size() <= 500
-        && request.resource.data.data is map
-        && request.resource.data.read == false
-        && request.resource.data.createdAt == request.time;
+      function validInboxShape() {
+        return request.resource.data.keys().hasOnly(['userId', 'type', 'title', 'body', 'data', 'read', 'createdAt'])
+          && request.resource.data.keys().hasAll(['userId', 'type', 'title', 'body', 'data', 'read', 'createdAt'])
+          && request.resource.data.userId is string
+          && request.resource.data.title is string
+          && request.resource.data.title.size() <= 120
+          && request.resource.data.body is string
+          && request.resource.data.body.size() <= 500
+          && request.resource.data.data is map
+          && request.resource.data.read == false
+          && request.resource.data.createdAt == request.time;
+      }
+
+      // Pengajuan izin baru: Praktikan pemilik pengajuan memberi tahu Asprak kelas sesi itu.
+      function validLeaveSubmittedNotice() {
+        let sessionId = request.resource.data.data.get('sessionId', '');
+        let leavePath = /databases/$(database)/documents/leaveRequests/$(sessionId + '_' + request.auth.uid);
+        let recipientMember = /databases/$(database)/documents/classMembers/$(sessionClassId(sessionId) + '_' + request.resource.data.userId);
+        return isPraktikan()
+          && request.resource.data.type == 'leave_submitted'
+          && sessionId is string
+          && sessionId.size() > 0
+          && exists(leavePath)
+          && exists(recipientMember)
+          && get(recipientMember).data.peran == 'asprak'
+          && get(recipientMember).data.aktif == true;
+      }
+
+      allow create: if validInboxShape()
+        && (
+          (isAsisten()
+            && request.resource.data.type in [
+              'session_opened', 'schedule_changed', 'leave_accepted', 'leave_rejected',
+              'attendance_updated', 'class_joined'
+            ])
+          || validLeaveSubmittedNotice()
+        );
 
       allow update: if signedIn()
         && resource.data.userId == request.auth.uid

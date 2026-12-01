@@ -10,7 +10,7 @@ import { describeSession } from '@/features/academic/services/session-service';
 
 import { sendExpoPush } from './expo-push-sender';
 import { saveToInbox } from './notification-inbox';
-import { getMemberUidsOfClasses } from './notification-recipients';
+import { getClassAsprakUids, getMemberUidsOfClasses } from './notification-recipients';
 import { getTokensForUids, removeInvalidTokens } from './push-token-service';
 import type { NotificationDispatchResult, NotificationPayload } from '../types';
 
@@ -40,6 +40,7 @@ function readText(value: unknown, fallback: string): string {
 async function dispatch(
   uids: string[],
   payload: NotificationPayload,
+  options: { push?: boolean } = {},
 ): Promise<NotificationDispatchResult> {
   const uniqueUids = [...new Set(uids)];
 
@@ -52,6 +53,11 @@ async function dispatch(
     await saveToInbox(uniqueUids, payload);
   } catch (error) {
     console.warn('Gagal menyimpan riwayat notifikasi:', error);
+  }
+
+  // Praktikan tidak boleh membaca token perangkat orang lain: cukup riwayat notifikasi.
+  if (options.push === false) {
+    return emptyResult('sent', { recipientCount: uniqueUids.length });
   }
 
   let recipients;
@@ -182,5 +188,91 @@ export async function notifyLeaveDecision(input: {
   } catch (error) {
     console.warn('Notifikasi keputusan izin gagal:', error);
     return failedResult('Notifikasi keputusan izin gagal diproses.');
+  }
+}
+
+// ==========================================
+// STATUS KEHADIRAN DIUBAH ASPRAK
+// ==========================================
+
+const ATTENDANCE_LABEL: Record<string, string> = {
+  hadir: 'Hadir',
+  izin: 'Izin',
+  tidak_hadir: 'Tidak Hadir',
+  alpa: 'Tidak Hadir',
+};
+
+export async function notifyAttendanceUpdated(input: {
+  uid: string;
+  sessionId: string;
+  status: string;
+}): Promise<NotificationDispatchResult> {
+  try {
+    const info = await describeSession(input.sessionId);
+    const what = info ? `${info.practicumName} (${info.meeting})` : 'sesi praktikum';
+    const label = ATTENDANCE_LABEL[input.status] ?? input.status;
+    return await dispatch([input.uid], {
+      type: 'attendance_updated',
+      title: 'Status kehadiran diperbarui',
+      body: `Kehadiranmu di ${what} diubah menjadi ${label} oleh Asisten Praktikum.`,
+      data: { sessionId: input.sessionId },
+    });
+  } catch (error) {
+    console.warn('Notifikasi perubahan kehadiran gagal:', error);
+    return failedResult('Notifikasi perubahan kehadiran gagal diproses.');
+  }
+}
+
+// ==========================================
+// MASUK KELAS BARU (TAMBAH / PINDAH ANGGOTA)
+// ==========================================
+
+export async function notifyClassJoined(input: {
+  uids: string[];
+  role: 'praktikan' | 'asprak';
+  className: string;
+  moved?: boolean;
+}): Promise<NotificationDispatchResult> {
+  try {
+    const suffix = input.role === 'asprak' ? ' sebagai Asisten Praktikum' : '';
+    return await dispatch(input.uids, {
+      type: 'class_joined',
+      title: input.moved ? 'Kelas praktikum dipindahkan' : 'Kelas praktikum baru',
+      body: input.moved
+        ? `Kamu dipindahkan ke kelas ${input.className}${suffix}.`
+        : `Kamu ditambahkan ke kelas ${input.className}${suffix}.`,
+      data: { role: input.role },
+    });
+  } catch (error) {
+    console.warn('Notifikasi kelas baru gagal:', error);
+    return failedResult('Notifikasi kelas baru gagal diproses.');
+  }
+}
+
+// ==========================================
+// PENGAJUAN IZIN BARU (UNTUK ASPRAK)
+// ==========================================
+
+export async function notifyLeaveSubmitted(input: {
+  sessionId: string;
+  praktikanName: string;
+}): Promise<NotificationDispatchResult> {
+  try {
+    const info = await describeSession(input.sessionId);
+    if (!info?.session.classId) return emptyResult('no_recipients');
+    const asprakUids = await getClassAsprakUids(info.session.classId);
+    return await dispatch(
+      asprakUids,
+      {
+        type: 'leave_submitted',
+        title: 'Pengajuan izin baru',
+        body: `${readText(input.praktikanName, 'Praktikan')} mengajukan izin untuk ${info.practicumName} (${info.meeting}).`,
+        data: { sessionId: input.sessionId },
+      },
+      { push: false },
+    );
+  } catch (error) {
+    console.warn('Notifikasi pengajuan izin gagal:', error);
+    return failedResult('Notifikasi pengajuan izin gagal diproses.');
   }
 }

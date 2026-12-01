@@ -13,7 +13,6 @@ import FilterDropdown, { type FilterOption } from '@/features/praktikan/componen
 import HistoryHeader from '@/features/praktikan/components/history-header';
 import { FunnelIcon } from '@/features/praktikan/components/praktikan-home-icons';
 import { useFitCount } from '@/features/praktikan/hooks/use-fit-count';
-import { isPraktikanRole } from '@/types/user';
 
 import {
   markNotificationsRead,
@@ -61,6 +60,12 @@ function chipFor(type: string): { label: string; color: string } {
       return { label: 'IZIN DITERIMA', color: C.green };
     case 'leave_rejected':
       return { label: 'IZIN DITOLAK', color: C.red };
+    case 'attendance_updated':
+      return { label: 'KEHADIRAN', color: C.accent };
+    case 'class_joined':
+      return { label: 'KELAS', color: C.sky };
+    case 'leave_submitted':
+      return { label: 'IZIN BARU', color: C.yellow };
     default:
       return type.startsWith('fine_') || type.startsWith('payment_')
         ? { label: 'TAGIHAN', color: C.yellow }
@@ -122,8 +127,8 @@ export default function NotificationHistory() {
   const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
   const currentPage = Math.min(page, pageCount - 1);
   const visible = sorted.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
-  // Hanya Praktikan yang punya halaman tujuan untuk jenis notifikasi saat ini.
-  const canOpen = isPraktikanRole(role);
+  // Halaman tujuan ditentukan per jenis notifikasi (lihat notification-destination).
+  const canOpen = Boolean(role);
 
   return (
     <View style={styles.page}>

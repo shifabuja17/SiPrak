@@ -9,6 +9,7 @@ import { classDisplayName, jadwalLabel } from '@/features/academic/mappers';
 import { transferAsprak, transferPraktikan } from '@/features/academic/services/class-member-service';
 import type { ClassMemberRole, MataKuliah, PracticumClass, Room } from '@/features/academic/types';
 import { ASPRAK_COLORS as C, EmptyNote, MetaItem } from '@/features/assistant/components/asprak-ui';
+import { notifyClassJoined } from '@/features/notifications/services/notification-triggers';
 
 /**
  * Modal Pindah Anggota (dibuka dari kartu anggota di Detail Kelas): pilih kelas tujuan lalu
@@ -75,6 +76,7 @@ export default function TransferMemberModal({
         setError(result.error ?? 'Pemindahan gagal dijalankan.');
         return;
       }
+      void notifyClassJoined({ uids: [userId], role, className: target.kode, moved: true });
       setTargetId('');
       onDone(`${memberName} dipindahkan ke ${target.kode}.`);
     } catch (err) {

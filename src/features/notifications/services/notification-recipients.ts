@@ -12,6 +12,12 @@ export async function getClassMemberUids(classId: string): Promise<string[]> {
   return members.map((member) => member.userId);
 }
 
+/** UID Asprak aktif sebuah kelas. */
+export async function getClassAsprakUids(classId: string): Promise<string[]> {
+  const members = await getActiveClassMembers(classId, 'asprak');
+  return members.map((member) => member.userId);
+}
+
 /** Gabungan praktikan beberapa kelas tanpa duplikat. */
 export async function getMemberUidsOfClasses(classIds: string[]): Promise<string[]> {
   const uniqueClassIds = [...new Set(classIds.filter(Boolean))];
