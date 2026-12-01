@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -11,11 +10,28 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import HeaderProfileBar from '@/components/common/HeaderProfileBar';
-import { useAuth } from '@/context/AuthContext';
+import { EMPTY_CARD, EMPTY_TEXT, EMPTY_TITLE } from '@/components/common/empty-card';
+import LogoutAction from '@/components/common/logout-action';
+import { CARD_BG, PAGE_BG } from '@/constants/colors';
 import { FONT } from '@/constants/fonts';
+import { useAuth } from '@/context/AuthContext';
+
+import HistoryHeader from './history-header';
+
+/**
+ * Tampilan status bersama (memuat, kosong, gangguan, banner gangguan, dan layar gagal memuat
+ * profil) dengan gaya SiPrak: kartu putih, aksen oranye, gangguan bergaris merah.
+ */
+
+const C = {
+  ink: '#000000',
+  accent: '#F47321',
+  red: '#FF383C',
+  muted: '#8E8E93',
+  white: '#FFFFFF',
+};
 
 export interface PraktikanLoadingStateProps {
   title?: string;
@@ -53,108 +69,69 @@ export interface PraktikanInlineErrorBannerProps {
 }
 
 export interface PraktikanProfileErrorScreenProps {
+  /** Judul header halaman tempat layar ini tampil. */
   title?: string;
-  subtitle?: string;
-}
-
-interface ActionButtonProps {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-  accessibilityLabel?: string;
-  buttonStyle: StyleProp<ViewStyle>;
-  textStyle: StyleProp<TextStyle>;
 }
 
 function ActionButton({
   label,
   onPress,
   disabled = false,
-  accessibilityLabel,
   buttonStyle,
   textStyle,
-}: ActionButtonProps) {
+}: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  buttonStyle: StyleProp<ViewStyle>;
+  textStyle: StyleProp<TextStyle>;
+}) {
   return (
     <Pressable
-      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityLabel={label}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [
-        buttonStyle,
-        disabled && styles.disabled,
-        pressed && !disabled && styles.pressed,
-      ]}
+      style={({ pressed }) => [buttonStyle, disabled && styles.disabled, pressed && !disabled && styles.pressed]}
     >
       <Text style={textStyle}>{label}</Text>
     </Pressable>
   );
 }
 
-/**
- * Tampilan status memuat data (FR-22) dalam mode layar penuh maupun kartu inline.
- */
-export function PraktikanLoadingState({
-  title,
-  message = 'Memuat data...',
-  fullScreen = false,
-}: PraktikanLoadingStateProps) {
+/** Status memuat (FR-22), layar penuh atau kartu. */
+export function PraktikanLoadingState({ title, message = 'Memuat data...', fullScreen = false }: PraktikanLoadingStateProps) {
   const combinedLabel = title ? `${title}. ${message}` : message;
 
   if (fullScreen) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <View style={[styles.page, styles.center]}>
         <StatusBar barStyle="dark-content" />
-        <View
-          accessible
-          accessibilityLabel={combinedLabel}
-          accessibilityLiveRegion="polite"
-          accessibilityRole="progressbar"
-          style={styles.centerContainer}
-        >
-          <ActivityIndicator size="large" color="#000000" />
-          {title ? <Text style={styles.fullLoadingTitle}>{title}</Text> : null}
-          <Text style={styles.fullLoadingText}>{message}</Text>
+        <View accessible accessibilityLabel={combinedLabel} accessibilityLiveRegion="polite" accessibilityRole="progressbar" style={styles.center}>
+          <ActivityIndicator size="large" color={C.accent} />
+          {title ? <Text style={styles.loadingTitle}>{title}</Text> : null}
+          <Text style={styles.loadingText}>{message}</Text>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   return (
-    <View
-      accessible
-      accessibilityLabel={combinedLabel}
-      accessibilityLiveRegion="polite"
-      accessibilityRole="progressbar"
-      style={styles.emptyCard}
-    >
-      <ActivityIndicator size="small" color="#000000" />
+    <View accessible accessibilityLabel={combinedLabel} accessibilityLiveRegion="polite" accessibilityRole="progressbar" style={styles.emptyCard}>
+      <ActivityIndicator size="small" color={C.accent} />
       {title ? <Text style={styles.emptyTitle}>{title}</Text> : null}
       <Text style={styles.emptyText}>{message}</Text>
     </View>
   );
 }
 
-/**
- * Kartu kondisi daftar kosong atau tidak ada data (FR-22) dengan aksi opsional.
- */
-export function PraktikanEmptyState({
-  title,
-  message,
-  actionLabel,
-  onAction,
-  actionDisabled = false,
-}: PraktikanEmptyStateProps) {
+/** Kartu daftar kosong (FR-22) dengan aksi opsional. */
+export function PraktikanEmptyState({ title, message, actionLabel, onAction, actionDisabled = false }: PraktikanEmptyStateProps) {
   return (
-    <View
-      accessibilityLabel={`${title}. ${message}`}
-      accessibilityLiveRegion="polite"
-      style={styles.emptyCard}
-    >
+    <View accessibilityLabel={`${title}. ${message}`} accessibilityLiveRegion="polite" style={styles.emptyCard}>
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.emptyText}>{message}</Text>
-
       {actionLabel && onAction ? (
         <ActionButton
           buttonStyle={styles.primaryButton}
@@ -168,9 +145,7 @@ export function PraktikanEmptyState({
   );
 }
 
-/**
- * Kartu kondisi gangguan/error (FR-22) dengan tombol ulangi dan aksi sekunder opsional.
- */
+/** Kartu gangguan (FR-22) dengan tombol ulangi dan aksi sekunder opsional. */
 export function PraktikanErrorState({
   title = 'Terjadi Gangguan',
   message,
@@ -182,35 +157,28 @@ export function PraktikanErrorState({
   secondaryDisabled = false,
 }: PraktikanErrorStateProps) {
   const hasActions = Boolean(onRetry || (secondaryActionLabel && onSecondaryAction));
-
   return (
-    <View
-      accessibilityLabel={`${title}. ${message}`}
-      accessibilityLiveRegion="polite"
-      style={styles.errorCard}
-    >
+    <View accessibilityLabel={`${title}. ${message}`} accessibilityLiveRegion="polite" style={styles.errorCard}>
       <Text style={styles.errorTitle}>{title}</Text>
       <Text style={styles.errorText}>{message}</Text>
-
       {hasActions ? (
-        <View style={styles.errorActionsColumn}>
+        <View style={styles.actionsRow}>
           {onRetry ? (
             <ActionButton
-              buttonStyle={styles.retryButton}
+              buttonStyle={styles.primaryButton}
               disabled={retryDisabled}
               label={retryLabel}
               onPress={onRetry}
-              textStyle={styles.retryButtonText}
+              textStyle={styles.primaryButtonText}
             />
           ) : null}
-
           {secondaryActionLabel && onSecondaryAction ? (
             <ActionButton
-              buttonStyle={styles.errorSecondaryButton}
+              buttonStyle={styles.outlineButton}
               disabled={secondaryDisabled}
               label={secondaryActionLabel}
               onPress={onSecondaryAction}
-              textStyle={styles.errorSecondaryButtonText}
+              textStyle={styles.outlineButtonText}
             />
           ) : null}
         </View>
@@ -219,9 +187,7 @@ export function PraktikanErrorState({
   );
 }
 
-/**
- * Banner error non-blocking untuk ditempatkan bersama konten yang sudah tampil (FR-22).
- */
+/** Banner gangguan ringan di atas konten yang sudah tampil (FR-22). */
 export function PraktikanInlineErrorBanner({
   title,
   message,
@@ -231,370 +197,201 @@ export function PraktikanInlineErrorBanner({
   onDismiss,
   dismissLabel = 'Tutup',
 }: PraktikanInlineErrorBannerProps) {
-  const hasActions = Boolean(onRetry || onDismiss);
-
   return (
-    <View
-      accessibilityLabel={title ? `${title}. ${message}` : message}
-      accessibilityLiveRegion="polite"
-      style={styles.inlineBanner}
-    >
-      {title ? <Text style={styles.inlineBannerTitle}>{title}</Text> : null}
-      <Text style={styles.inlineBannerText}>{message}</Text>
-
-      {hasActions ? (
-        <View style={styles.inlineBannerActions}>
-          {onRetry ? (
-            <ActionButton
-              buttonStyle={styles.inlineRetryButton}
-              disabled={retryDisabled}
-              label={retryLabel}
-              onPress={onRetry}
-              textStyle={styles.inlineRetryButtonText}
-            />
-          ) : null}
-
-          {onDismiss ? (
-            <ActionButton
-              buttonStyle={styles.inlineDismissButton}
-              label={dismissLabel}
-              onPress={onDismiss}
-              textStyle={styles.inlineDismissButtonText}
-            />
-          ) : null}
-        </View>
+    <View accessibilityLabel={title ? `${title}. ${message}` : message} accessibilityLiveRegion="polite" style={styles.banner}>
+      <View style={styles.bannerTextWrap}>
+        {title ? <Text style={styles.bannerTitle}>{title}</Text> : null}
+        <Text style={styles.bannerText}>{message}</Text>
+      </View>
+      {onRetry ? (
+        <ActionButton
+          buttonStyle={styles.bannerAction}
+          disabled={retryDisabled}
+          label={retryLabel}
+          onPress={onRetry}
+          textStyle={styles.bannerActionText}
+        />
+      ) : null}
+      {onDismiss ? (
+        <ActionButton buttonStyle={styles.bannerAction} label={dismissLabel} onPress={onDismiss} textStyle={styles.bannerActionText} />
       ) : null}
     </View>
   );
 }
 
 /**
- * Layar penuh saat Firebase Auth memiliki `user`, namun profil Firestore gagal dimuat
- * (`profileError || !profile`). Menyediakan panduan koneksi serta tombol `logout`.
+ * Layar saat akun Firebase ada tetapi profil Firestore gagal dimuat (`profileError || !profile`):
+ * header halaman, keterangan gangguan, dan tombol keluar.
  */
-export function PraktikanProfileErrorScreen({
-  title = 'SiPrak',
-  subtitle = 'Status akun terdeteksi, namun data profil belum dapat dimuat.',
-}: PraktikanProfileErrorScreenProps) {
-  const { user, profileError, logout } = useAuth();
-  const [loggingOut, setLoggingOut] = useState(false);
-  const [logoutError, setLogoutError] = useState<string | null>(null);
-
-  const errorDetail =
+export function PraktikanProfileErrorScreen({ title = 'SiPrak' }: PraktikanProfileErrorScreenProps) {
+  const { user, profileError } = useAuth();
+  const insets = useSafeAreaInsets();
+  const detail =
     typeof profileError === 'string' && profileError.trim().length > 0
       ? profileError.trim()
-      : 'Dokumen profil pengguna pada Firestore belum ditemukan atau gagal terbaca.';
-
-  async function handleLogout() {
-    if (loggingOut) {
-      return;
-    }
-
-    setLoggingOut(true);
-    setLogoutError(null);
-    try {
-      await logout();
-    } catch (err) {
-      setLogoutError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'Gagal keluar dari akun. Periksa koneksi internet lalu coba lagi.',
-      );
-    } finally {
-      setLoggingOut(false);
-    }
-  }
+      : 'Data profil akun belum ditemukan atau gagal dimuat.';
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={styles.page}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={styles.screenContent}>
-        <View style={styles.screenHeader}>
-          <Text style={styles.screenTitle}>{title}</Text>
-          <Text style={styles.screenSubtitle}>{subtitle}</Text>
-          <HeaderProfileBar />
-        </View>
-
-        <View
-          accessibilityLabel={`Gagal memuat profil akun. ${errorDetail}`}
-          accessibilityLiveRegion="polite"
-          style={styles.errorCard}
-        >
-          <Text style={styles.errorTitle}>Gagal Memuat Profil Akun</Text>
-          <Text style={styles.errorText}>{errorDetail}</Text>
-
-          {user?.email ? (
-            <Text style={styles.accountHint}>Akun aktif: {user.email}</Text>
-          ) : null}
-
-          <View style={styles.guidanceBox}>
-            <Text style={styles.guidanceTitle}>Langkah yang dapat dicoba:</Text>
-            <Text style={styles.guidanceText}>
-              1. Pastikan koneksi internet perangkat stabil dan tidak terblokir.{'\n'}
-              2. Tutup lalu buka kembali aplikasi untuk menyegarkan sinkronisasi profil.{'\n'}
-              3. Jika kendala berlanjut, keluar dari akun lalu masuk kembali.
-            </Text>
-          </View>
-
-          {logoutError ? (
-            <View style={styles.logoutErrorBox}>
-              <Text style={styles.logoutErrorText}>{logoutError}</Text>
-            </View>
-          ) : null}
-
-          <ActionButton
-            accessibilityLabel="Keluar dari akun"
-            buttonStyle={styles.logoutPrimaryButton}
-            disabled={loggingOut}
-            label={loggingOut ? 'Sedang Keluar...' : 'Keluar dari Akun'}
-            onPress={() => void handleLogout()}
-            textStyle={styles.logoutPrimaryButtonText}
-          />
-        </View>
+      <HistoryHeader title={title} />
+      <ScrollView contentContainerStyle={[styles.profileContent, { paddingBottom: insets.bottom + 24 }]}>
+        <PraktikanErrorState title="Gagal Memuat Profil" message={user?.email ? `${detail}\n${user.email}` : detail} />
+        <LogoutAction variant="block" />
       </ScrollView>
-    </SafeAreaView>
+    </View>
+  );
+}
+
+/** Layar untuk akun bukan Praktikan yang membuka halaman khusus Praktikan. */
+export function PraktikanOnlyScreen({ title, message }: { title: string; message: string }) {
+  return (
+    <View style={styles.page}>
+      <StatusBar barStyle="dark-content" />
+      <HistoryHeader title={title} />
+      <View style={styles.profileContent}>
+        <PraktikanEmptyState title="Khusus Praktikan" message={message} />
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    backgroundColor: '#FFFFFF',
+  page: {
+    backgroundColor: PAGE_BG,
     flex: 1,
   },
-  centerContainer: {
+  center: {
     alignItems: 'center',
     flex: 1,
-    gap: 12,
+    gap: 10,
     justifyContent: 'center',
     padding: 24,
   },
-  fullLoadingTitle: {
+  loadingTitle: {
+    color: C.ink,
     fontFamily: FONT.bold,
-    color: '#000000',
     fontSize: 16,
     textAlign: 'center',
   },
-  fullLoadingText: {
+  loadingText: {
+    color: C.muted,
     fontFamily: FONT.regular,
-    color: '#525252',
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-  },
-  screenContent: {
-    gap: 16,
-    padding: 20,
-    paddingBottom: 40,
-    paddingTop: 32,
-  },
-  screenHeader: {
-    gap: 8,
-  },
-  screenTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    fontSize: 28,
-    marginTop: 5,
-  },
-  screenSubtitle: {
-    fontFamily: FONT.regular,
-    color: '#525252',
-    fontSize: 14,
-    lineHeight: 21,
-  },
-  emptyCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#8E8E93',
-    borderWidth: 1,
-    borderRadius: 26,
-    gap: 8,
-    padding: 24,
-  },
-  emptyTitle: {
-    fontFamily: FONT.bold,
-    color: '#000000',
-    fontSize: 15,
-    textAlign: 'center',
-  },
-  emptyText: {
-    fontFamily: FONT.regular,
-    color: '#525252',
-    fontSize: 13,
+    fontSize: 13.5,
     lineHeight: 19,
     textAlign: 'center',
   },
+  emptyCard: {
+    ...EMPTY_CARD,
+  },
+  emptyTitle: {
+    ...EMPTY_TITLE,
+  },
+  emptyText: {
+    ...EMPTY_TEXT,
+  },
   primaryButton: {
     alignItems: 'center',
-    backgroundColor: '#111014',
-    borderRadius: 999,
-    marginTop: 6,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    backgroundColor: C.accent,
+    borderRadius: 17,
+    height: 34,
+    justifyContent: 'center',
+    marginTop: 4,
+    paddingHorizontal: 16,
   },
   primaryButtonText: {
-    fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 13,
+    color: C.white,
+    fontFamily: FONT.semibold,
+    fontSize: 12.5,
+  },
+  outlineButton: {
+    alignItems: 'center',
+    backgroundColor: CARD_BG,
+    borderColor: C.accent,
+    borderRadius: 17,
+    borderWidth: 1,
+    height: 34,
+    justifyContent: 'center',
+    marginTop: 4,
+    paddingHorizontal: 16,
+  },
+  outlineButtonText: {
+    color: C.accent,
+    fontFamily: FONT.semibold,
+    fontSize: 12.5,
   },
   errorCard: {
     alignItems: 'center',
-    backgroundColor: '#E00000',
-    borderColor: '#E00000',
+    backgroundColor: CARD_BG,
+    borderColor: C.red,
+    borderRadius: 18,
     borderWidth: 1,
-    borderRadius: 26,
-    gap: 10,
-    padding: 20,
+    gap: 6,
+    padding: 18,
   },
   errorTitle: {
+    color: C.red,
     fontFamily: FONT.bold,
-    color: '#FFFFFF',
     fontSize: 15,
     textAlign: 'center',
   },
   errorText: {
+    color: C.muted,
     fontFamily: FONT.regular,
-    color: '#FFFFFF',
     fontSize: 13,
-    lineHeight: 19,
-    textAlign: 'center',
-  },
-  errorActionsColumn: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  retryButton: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 999,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  retryButtonText: {
-    fontFamily: FONT.bold,
-    color: '#111014',
-    fontSize: 13,
-  },
-  errorSecondaryButton: {
-    alignItems: 'center',
-    backgroundColor: 'transparent',
-    borderColor: '#FFFFFF',
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  errorSecondaryButtonText: {
-    fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 13,
-  },
-  inlineBanner: {
-    backgroundColor: '#E00000',
-    borderRadius: 20,
-    gap: 8,
-    padding: 14,
-  },
-  inlineBannerTitle: {
-    fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 13,
-  },
-  inlineBannerText: {
-    fontFamily: FONT.semibold,
-    color: '#FFFFFF',
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  inlineBannerActions: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
-  inlineRetryButton: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  inlineRetryButtonText: {
-    fontFamily: FONT.bold,
-    color: '#111014',
-    fontSize: 12,
-  },
-  inlineDismissButton: {
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-    paddingVertical: 6,
-  },
-  inlineDismissButtonText: {
-    fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 12,
-  },
-  accountHint: {
-    fontFamily: FONT.semibold,
-    color: '#111014',
-    fontSize: 12,
-    textAlign: 'center',
-  },
-  guidanceBox: {
-    alignSelf: 'stretch',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E4E4E7',
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 4,
-    padding: 12,
-  },
-  guidanceTitle: {
-    fontFamily: FONT.bold,
-    color: '#111014',
-    fontSize: 12,
-  },
-  guidanceText: {
-    fontFamily: FONT.regular,
-    color: '#404040',
-    fontSize: 12,
     lineHeight: 18,
-  },
-  logoutErrorBox: {
-    alignSelf: 'stretch',
-    backgroundColor: '#E00000',
-    borderColor: '#E00000',
-    borderRadius: 10,
-    borderWidth: 1,
-    padding: 10,
-  },
-  logoutErrorText: {
-    fontFamily: FONT.semibold,
-    color: '#FFFFFF',
-    fontSize: 12,
     textAlign: 'center',
   },
-  logoutPrimaryButton: {
-    alignItems: 'center',
-    alignSelf: 'stretch',
-    backgroundColor: '#111014',
-    borderRadius: 999,
-    marginTop: 4,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
+  actionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    justifyContent: 'center',
   },
-  logoutPrimaryButtonText: {
+  banner: {
+    alignItems: 'center',
+    backgroundColor: CARD_BG,
+    borderColor: C.red,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  bannerTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  bannerTitle: {
+    color: C.red,
     fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 12.5,
+  },
+  bannerText: {
+    color: C.red,
+    fontFamily: FONT.medium,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  bannerAction: {
+    paddingVertical: 4,
+  },
+  bannerActionText: {
+    color: C.red,
+    fontFamily: FONT.bold,
+    fontSize: 12,
+  },
+  profileContent: {
+    gap: 14,
+    paddingHorizontal: 26,
+    paddingTop: 24,
   },
   disabled: {
-    opacity: 0.55,
+    opacity: 0.5,
   },
   pressed: {
-    opacity: 0.72,
+    opacity: 0.7,
   },
 });
+

@@ -16,7 +16,6 @@ import {
 } from 'firebase/firestore';
 
 import { db } from '@/lib/firebase';
-import type { Role } from '@/types/user';
 
 import { getCurrentDeviceToken, setCurrentDeviceToken } from './device-token-store';
 import { PUSH_TOKENS_COLLECTION, type TokenRecipient } from '../types';
@@ -24,7 +23,8 @@ import { PUSH_TOKENS_COLLECTION, type TokenRecipient } from '../types';
 /** Menyimpan (atau memperbarui) token perangkat milik pengguna yang sedang login. */
 export async function saveDeviceToken(
   uid: string,
-  role: Role,
+  /** Nilai role persis seperti di users/{uid} (syarat rules pushTokens). */
+  role: string,
   token: string,
   platform: string,
 ) {

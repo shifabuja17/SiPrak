@@ -8,350 +8,207 @@ import {
   useState,
 } from 'react';
 
-import { formatSessionTimeRange } from '@/utils/session-time';
 import { useAuth } from '@/context/AuthContext';
-import type { NotificationDispatchResult } from '@/features/notifications/types';
-
-import type {
-  AttendanceRecord,
-  PracticumSession,
-} from '../types';
-
+import { useAutoCloseSessions } from '@/features/academic/hooks/use-auto-close-sessions';
+import { classDisplayName, jadwalLabel, meetingTitle } from '@/features/academic/mappers';
+import { subscribeMataKuliah, subscribeRooms } from '@/features/academic/services/catalog-service';
+import { subscribeMembershipsByUser } from '@/features/academic/services/class-member-service';
+import { subscribeClassesByIds } from '@/features/academic/services/class-service';
 import {
-  subscribeSessions,
-  openSession as openFirebaseSession,
   closeSession as closeFirebaseSession,
-  type SessionRecord,
-} from '../services/session-service';
+  openSession as openFirebaseSession,
+  subscribeSessionsByClassIds,
+} from '@/features/academic/services/session-service';
+import type { MataKuliah, PracticumClass, Room, Session } from '@/features/academic/types';
+import { notifySessionOpened } from '@/features/notifications/services/notification-triggers';
+import type { NotificationDispatchResult } from '@/features/notifications/types';
+import { isAsprakRole } from '@/types/user';
+import { formatSessionTimeRange } from '@/utils/session-time';
 
-import {
-  subscribeSessionAttendance,
-  type SessionAttendanceRecap,
-} from '../services/attendance-service';
+import { subscribeSessionAttendance, type SessionAttendanceRecap } from '../services/attendance-service';
+import type { AttendanceRecord, PracticumSession } from '../types';
 
-import {
-  subscribeLaboratories,
-  type LaboratoryLocation,
-} from '../services/laboratory-service';
-import { useClassCodes } from '@/features/assistant/hooks/use-class-codes';
-import { withClassCode } from '@/features/assistant/utils/class-label';
-
-// ==========================================
-// TIPE CONTEXT
-// ==========================================
-
+/**
+ * Data Asprak: kelas yang diampu (`classMembers` peran asprak), katalog mata kuliah & ruangan,
+ * sesi semua kelas tersebut, dan rekap presensi tiap sesi. Semua real-time.
+ */
 type AssistantSessionsContextValue = {
+  /** Kelas yang diampu, urut kode. */
+  classes: PracticumClass[];
+  classById: Map<string, PracticumClass>;
+  mataKuliahById: Map<string, MataKuliah>;
+  roomById: Map<string, Room>;
+  /** Sesi mentah (struktur Firestore). */
+  sessionRecords: Session[];
+  /** Sesi siap tampil. */
   sessions: PracticumSession[];
-
-  openSession: (
-    sessionId: string,
-    note?: string,
-  ) => Promise<NotificationDispatchResult>;
-
-  closeSession: (
-    sessionId: string,
-  ) => Promise<void>;
+  /** Rekap presensi per sesi. */
+  attendanceBySession: Record<string, SessionAttendanceRecap[]>;
+  loading: boolean;
+  error: string;
+  /** "Sistem Operasi E2". */
+  className: (classId: string) => string;
+  openSession: (sessionId: string, note?: string) => Promise<NotificationDispatchResult>;
+  closeSession: (sessionId: string) => Promise<void>;
 };
 
-const AssistantSessionsContext =
-  createContext<AssistantSessionsContextValue | null>(null);
+const AssistantSessionsContext = createContext<AssistantSessionsContextValue | null>(null);
 
-// ==========================================
-// PROVIDER
-// ==========================================
-
-export function AssistantSessionsProvider({
-  children,
-}: PropsWithChildren) {
-  // Mengambil status autentikasi Firebase.
-  const {
-    user,
-    profile,
-    loading: authLoading,
-  } = useAuth();
-
+export function AssistantSessionsProvider({ children }: PropsWithChildren) {
+  const { user, profile, loading: authLoading } = useAuth();
   const userId = user?.uid ?? null;
-  const isAssistant = profile?.role === 'asisten';
-  const classCodes = useClassCodes(isAssistant && !authLoading);
+  const enabled = !authLoading && Boolean(userId) && isAsprakRole(profile?.role);
 
-  // DATA SESI DARI FIRESTORE
-  const [sessionRecords, setSessionRecords] = useState<SessionRecord[]>([]);
+  const [classIds, setClassIds] = useState<string[] | null>(null);
+  const [classes, setClasses] = useState<PracticumClass[]>([]);
+  const [mataKuliah, setMataKuliah] = useState<MataKuliah[]>([]);
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [sessionRecords, setSessionRecords] = useState<Session[] | null>(null);
+  const [attendanceBySession, setAttendanceBySession] = useState<Record<string, SessionAttendanceRecap[]>>({});
+  const [error, setError] = useState('');
 
-  // DATA PRESENSI SETIAP SESI
-  const [attendanceBySession, setAttendanceBySession] = useState<
-    Record<string, SessionAttendanceRecap[]>
-  >({});
-
-  // DATA LOKASI LABORATORIUM REAL-TIME
-  const [laboratoriesById, setLaboratoriesById] = useState<
-    Record<string, LaboratoryLocation>
-  >({});
-
-  // ========================================
-  // MENDENGARKAN DATA SESI DAN PRESENSI
-  // ========================================
-
+  // Keanggotaan asprak -> daftar kelas.
   useEffect(() => {
-    // Tunggu sampai Firebase selesai memeriksa status login.
-    if (authLoading) {
+    if (!enabled || !userId) {
+      setClassIds(null);
       return;
     }
+    return subscribeMembershipsByUser(
+      userId,
+      (members) => {
+        const next = [...new Set(members.map((member) => member.classId))].sort();
+        setClassIds((previous) => (previous && previous.join('|') === next.join('|') ? previous : next));
+      },
+      (err) => setError(err.message),
+      'asprak',
+    );
+  }, [enabled, userId]);
 
-    // Listener hanya diperlukan untuk akun Asisten.
-    if (!userId || !isAssistant) {
-      setSessionRecords([]);
-      setAttendanceBySession({});
-      setLaboratoriesById({});
+  // Katalog mata kuliah & ruangan.
+  useEffect(() => {
+    if (!enabled) return;
+    const onError = (err: Error) => setError(err.message);
+    const unsubscribers = [subscribeMataKuliah(setMataKuliah, onError), subscribeRooms(setRooms, onError)];
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [enabled]);
+
+  // Dokumen kelas & sesinya.
+  useEffect(() => {
+    if (!classIds) {
+      setClasses([]);
+      setSessionRecords(classIds === null ? null : []);
       return;
     }
+    const onError = (err: Error) => setError(err.message);
+    const unsubscribers = [
+      subscribeClassesByIds(classIds, setClasses, onError),
+      subscribeSessionsByClassIds(classIds, setSessionRecords, onError),
+    ];
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [classIds]);
 
-    let isActive = true;
-
-    // Menyimpan listener presensi untuk setiap sesi.
-    const attendanceListeners = new Map<
-      string,
-      {
-        classId: string;
-        unsubscribe: () => void;
-      }
-    >();
-
-    setSessionRecords([]);
+  // Rekap presensi per sesi (listener dibuat ulang hanya bila daftar sesi berubah).
+  const sessionKey = (sessionRecords ?? []).map((item) => `${item.id}:${item.classId}`).join('|');
+  useEffect(() => {
+    const records = sessionRecords ?? [];
     setAttendanceBySession({});
-    setLaboratoriesById({});
-
-    const unsubscribeLaboratories = subscribeLaboratories(
-      (labs) => {
-        if (!isActive) return;
-
-        const nextMap: Record<string, LaboratoryLocation> = {};
-        labs.forEach((lab) => {
-          nextMap[lab.id] = lab;
-        });
-        setLaboratoriesById(nextMap);
-      },
-      (error) => {
-        if (!isActive) return;
-        console.error('Gagal mengambil daftar laboratorium:', error);
-      },
+    const unsubscribers = records.map((session) =>
+      subscribeSessionAttendance(
+        session.id,
+        session.classId,
+        (recap) => setAttendanceBySession((previous) => ({ ...previous, [session.id]: recap })),
+        (err) => console.warn(`Presensi sesi ${session.id} gagal dimuat:`, err.message),
+      ),
     );
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
 
-    // ======================================
-    // LISTENER DAFTAR SESI
-    // ======================================
+  // Sesi yang lewat jam selesai ditutup otomatis selama aplikasi Asprak terbuka.
+  useAutoCloseSessions(sessionRecords ?? [], enabled);
 
-    const unsubscribeSessions = subscribeSessions(
-      (data) => {
-        if (!isActive) return;
+  const classById = useMemo(() => new Map(classes.map((item) => [item.id, item])), [classes]);
+  const mataKuliahById = useMemo(() => new Map(mataKuliah.map((item) => [item.kode, item])), [mataKuliah]);
+  const roomById = useMemo(() => new Map(rooms.map((item) => [item.id, item])), [rooms]);
 
-        setSessionRecords(data);
+  const className = useCallback(
+    (classId: string) => {
+      const kelas = classById.get(classId);
+      return kelas ? classDisplayName(mataKuliahById.get(kelas.mataKuliahId), kelas) : 'Praktikum';
+    },
+    [classById, mataKuliahById],
+  );
 
-        const activeSessionIds = new Set(
-          data.map((item) => item.id),
-        );
-
-        // Menghentikan listener sesi yang sudah tidak diperlukan.
-        for (const [sessionId, listener] of attendanceListeners) {
-          const session = data.find(
-            (item) => item.id === sessionId,
-          );
-
-          if (
-            !session ||
-            session.classId !== listener.classId
-          ) {
-            listener.unsubscribe();
-            attendanceListeners.delete(sessionId);
-
-            setAttendanceBySession((previous) => {
-              const updated = { ...previous };
-              delete updated[sessionId];
-              return updated;
-            });
-          }
-        }
-
-        // ==================================
-        // LISTENER PRESENSI SETIAP SESI
-        // ==================================
-
-        data.forEach((session) => {
-          if (attendanceListeners.has(session.id)) {
-            return;
-          }
-
-          const unsubscribe = subscribeSessionAttendance(
-            session.id,
-            session.classId,
-            (records) => {
-              if (!isActive) return;
-
-              setAttendanceBySession((previous) => ({
-                ...previous,
-                [session.id]: records,
-              }));
-            },
-            (error) => {
-              if (!isActive) return;
-
-              console.error(
-                `Gagal mengambil presensi sesi ${session.id}:`,
-                error,
-              );
-            },
-          );
-
-          attendanceListeners.set(session.id, {
-            classId: session.classId,
-            unsubscribe,
-          });
-        });
-
-        // Menghapus data presensi sesi yang sudah tidak ada.
-        setAttendanceBySession((previous) => {
-          const updated = { ...previous };
-
-          Object.keys(updated).forEach((sessionId) => {
-            if (!activeSessionIds.has(sessionId)) {
-              delete updated[sessionId];
-            }
-          });
-
-          return updated;
-        });
-      },
-      (error) => {
-        if (!isActive) return;
-
-        console.error(
-          'Gagal mengambil daftar sesi:',
-          error,
-        );
-
-        setSessionRecords([]);
-        setAttendanceBySession({});
-      },
-    );
-
-    // ========================================
-    // MEMBERSIHKAN LISTENER
-    // ========================================
-
-    return () => {
-      isActive = false;
-
-      unsubscribeLaboratories();
-      unsubscribeSessions();
-
-      attendanceListeners.forEach((listener) => {
-        listener.unsubscribe();
-      });
-
-      attendanceListeners.clear();
-    };
-  }, [authLoading, userId, isAssistant]);
-
-  // ========================================
-  // MENGUBAH DATA FIREBASE MENJADI DATA UI
-  // ========================================
-
-  const sessions = useMemo<PracticumSession[]>(() => {
-    return sessionRecords.map((session) => {
-      const attendanceRecords =
-        attendanceBySession[session.id] ?? [];
-
-      const attendances: AttendanceRecord[] =
-        attendanceRecords
+  const sessions = useMemo<PracticumSession[]>(
+    () =>
+      (sessionRecords ?? []).map((session) => {
+        const room = roomById.get(session.labId);
+        const kelas = classById.get(session.classId);
+        const attendances: AttendanceRecord[] = (attendanceBySession[session.id] ?? [])
           .filter((item) => item.hadir)
-          .map((item) => ({
-            uid: item.uid,
-            nama: item.nama,
-            waktu: item.waktu ?? '-',
-          }));
-
-      const linkedLab = session.labId
-        ? laboratoriesById[session.labId]
-        : undefined;
-      const resolvedLabName =
-        linkedLab?.name ?? session.labName ?? null;
-      const displayLocation =
-        resolvedLabName || session.classRoom || '-';
-
-      return {
-        id: session.id,
-        classId: session.classId,
-        practicumName: withClassCode(session.practicumName, classCodes.get(session.classId)),
-        moduleTitle: session.moduleTitle,
-        classRoom: displayLocation,
-        labId: session.labId ?? null,
-        labName: resolvedLabName,
-        labRadius: linkedLab?.radius ?? null,
-        scheduleTime: session.waktuMulai
-          ? formatSessionTimeRange(session.waktuMulai, session.waktuSelesai)
-          : session.scheduleTime,
-        waktuMulai: session.waktuMulai,
-        waktuSelesai: session.waktuSelesai,
-        status: session.status,
-        sessionNote: session.sessionNote ?? '',
-        attendances,
-      };
-    });
-  }, [sessionRecords, attendanceBySession, laboratoriesById, classCodes]);
-
-  // ========================================
-  // MEMBUKA SESI
-  // ========================================
+          .map((item) => ({ uid: item.uid, nama: item.nama, waktu: item.waktu ?? '-' }));
+        return {
+          id: session.id,
+          classId: session.classId,
+          practicumName: className(session.classId),
+          moduleTitle: meetingTitle(session),
+          classRoom: room?.nama ?? '-',
+          labId: session.labId || null,
+          labName: room?.nama ?? null,
+          labRadius: room?.radius ?? null,
+          scheduleTime: session.waktuMulai
+            ? formatSessionTimeRange(session.waktuMulai, session.waktuSelesai)
+            : jadwalLabel(kelas?.jadwal ?? null),
+          waktuMulai: session.waktuMulai,
+          waktuSelesai: session.waktuSelesai,
+          status: session.status,
+          sessionNote: session.catatan,
+          attendances,
+        };
+      }),
+    [sessionRecords, roomById, classById, attendanceBySession, className],
+  );
 
   const openSession = useCallback(
     async (sessionId: string, note?: string) => {
-      return openFirebaseSession(sessionId, note);
+      if (!userId) throw new Error('Sesi login berakhir. Masuk ulang terlebih dahulu.');
+      await openFirebaseSession(sessionId, userId, note);
+      return notifySessionOpened(sessionId);
     },
-    [],
+    [userId],
   );
-
-  // ========================================
-  // MENUTUP SESI
-  // ========================================
 
   const closeSession = useCallback(
     async (sessionId: string) => {
-      await closeFirebaseSession(sessionId);
+      if (!userId) throw new Error('Sesi login berakhir. Masuk ulang terlebih dahulu.');
+      await closeFirebaseSession(sessionId, userId);
     },
-    [],
+    [userId],
   );
-
-  // ========================================
-  // VALUE CONTEXT
-  // ========================================
 
   const value = useMemo<AssistantSessionsContextValue>(
     () => ({
+      classes,
+      classById,
+      mataKuliahById,
+      roomById,
+      sessionRecords: sessionRecords ?? [],
       sessions,
+      attendanceBySession,
+      loading: enabled && (classIds === null || sessionRecords === null) && !error,
+      error,
+      className,
       openSession,
       closeSession,
     }),
-    [sessions, openSession, closeSession],
+    [classes, classById, mataKuliahById, roomById, sessionRecords, sessions, attendanceBySession, enabled, classIds, error, className, openSession, closeSession],
   );
 
-  return (
-    <AssistantSessionsContext.Provider value={value}>
-      {children}
-    </AssistantSessionsContext.Provider>
-  );
+  return <AssistantSessionsContext.Provider value={value}>{children}</AssistantSessionsContext.Provider>;
 }
-
-// ==========================================
-// CUSTOM HOOK
-// ==========================================
 
 export function useAssistantSessions() {
   const context = useContext(AssistantSessionsContext);
-
-  if (!context) {
-    throw new Error(
-      'useAssistantSessions must be used within AssistantSessionsProvider',
-    );
-  }
-
+  if (!context) throw new Error('useAssistantSessions must be used within AssistantSessionsProvider');
   return context;
 }

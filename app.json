@@ -31,13 +31,14 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#F47321",
+          "backgroundColor": "#65D0F4",
           "image": "./assets/images/splash-booting.png",
-          "imageWidth": 260
+          "imageWidth": 140
         }
       ],
       "expo-status-bar",
       "expo-web-browser",
+      "expo-sharing",
       "react-native-maps",
       [
         "expo-location",
@@ -45,12 +46,18 @@
           "locationWhenInUsePermission": "Izinkan $(PRODUCT_NAME) mengakses lokasi Anda untuk presensi di laboratorium dan menampilkan posisi Anda di peta."
         }
       ],
-      "@react-native-community/datetimepicker",
       [
         "expo-notifications",
         {
           "color": "#F47321",
           "defaultChannel": "siprak-default"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Izinkan $(PRODUCT_NAME) mengakses kamera untuk memindai QR presensi dari asisten praktikum.",
+          "recordAudioAndroid": false
         }
       ]
     ],

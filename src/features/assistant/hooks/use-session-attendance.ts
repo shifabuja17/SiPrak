@@ -4,22 +4,30 @@ import {
   subscribeSessionAttendance,
   type SessionAttendanceRecap,
 } from '@/features/assistant/services/attendance-service';
-import { subscribeLeaveRequests } from '@/features/assistant/services/leave-service';
+import { subscribeLeaveRequestsBySessionIds } from '@/features/assistant/services/leave-service';
 
 export type AttendanceStatus = 'hadir' | 'izin' | 'tidak_hadir';
 
-/** Hadir bila sudah presensi; Izin bila belum presensi tetapi izinnya diterima. */
+/**
+ * Status izin yang diterima selalu diprioritaskan.
+ * Praktikan dengan izin diterima tercatat sebagai excused absence,
+ * bukan hadir, meskipun terdapat dokumen presensi.
+ */
 export function attendanceStatus(
   record: SessionAttendanceRecap,
   excusedUids: ReadonlySet<string>,
 ): AttendanceStatus {
-  if (record.hadir) return 'hadir';
   if (excusedUids.has(record.uid)) return 'izin';
+  if (record.statusPresensi === 'izin') return 'izin';
+  if (record.hadir) return 'hadir';
   return 'tidak_hadir';
 }
 
 /** Daftar peserta kelas beserta status presensinya pada satu sesi (real-time). */
-export function useSessionAttendance(sessionId: string, classId: string | undefined) {
+export function useSessionAttendance(
+  sessionId: string,
+  classId: string | undefined,
+) {
   const [records, setRecords] = useState<SessionAttendanceRecap[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -52,27 +60,89 @@ export function useSessionAttendance(sessionId: string, classId: string | undefi
   return { records, loading, error };
 }
 
-/** uid praktikan yang pengajuan izinnya diterima, dikelompokkan per sesi (real-time). */
-export function useExcusedBySession(enabled: boolean): Map<string, Set<string>> {
+/**
+ * UID Praktikan dengan izin diterima, dikelompokkan berdasarkan sesi.
+ *
+ * Query hanya dilakukan pada sesi yang diberikan agar sesuai
+ * dengan pembatasan akses Asprak pada Firestore Rules.
+ */
+export function useExcusedBySession(
+  sessionIds: string[],
+  enabled = true,
+): Map<string, Set<string>> {
   const [map, setMap] = useState<Map<string, Set<string>>>(() => new Map());
 
-  useEffect(() => {
-    if (!enabled) return;
+  // Gunakan string stabil agar array baru dari pemanggil
+  // tidak menyebabkan listener dibuat ulang setiap render.
+  const sessionIdsKey = JSON.stringify(
+    Array.from(
+      new Set(
+        sessionIds
+          .filter((id) => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    ).sort(),
+  );
 
-    return subscribeLeaveRequests(
+  useEffect(() => {
+    if (!enabled) {
+      setMap(new Map());
+      return;
+    }
+
+    const normalizedSessionIds = JSON.parse(sessionIdsKey) as string[];
+
+    if (normalizedSessionIds.length === 0) {
+      setMap(new Map());
+      return;
+    }
+
+    let active = true;
+
+    setMap(new Map());
+
+    const unsubscribe = subscribeLeaveRequestsBySessionIds(
+      normalizedSessionIds,
       (requests) => {
+        if (!active) return;
+
         const next = new Map<string, Set<string>>();
+
         for (const request of requests) {
-          if (request.status !== 'diterima' || !request.sessionId) continue;
+          if (
+            request.status !== 'diterima' ||
+            !request.sessionId ||
+            !request.uid
+          ) {
+            continue;
+          }
+
           const uids = next.get(request.sessionId) ?? new Set<string>();
+
           uids.add(request.uid);
           next.set(request.sessionId, uids);
         }
+
         setMap(next);
       },
-      () => setMap(new Map()),
+      (firebaseError) => {
+        if (!active) return;
+
+        console.error(
+          'Gagal mengambil pengajuan izin Asprak:',
+          firebaseError,
+        );
+
+        setMap(new Map());
+      },
     );
-  }, [enabled]);
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [enabled, sessionIdsKey]);
 
   return map;
 }

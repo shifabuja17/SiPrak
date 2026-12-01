@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAuth } from '@/context/AuthContext';
 import { classifyLeaveReason } from '@/features/praktikan/services/ai-leave-classifier';
+import { analyzeLeaveSentiment } from '@/features/praktikan/services/leave-sentiment-analyzer';
 import { mapPraktikanFirestoreError } from '@/features/praktikan/services/firestore-helpers';
 import {
   subscribeMyLeaveRequests,
@@ -9,10 +10,12 @@ import {
 } from '@/features/praktikan/services/praktikan-leave-requests';
 import type {
   LeaveAiClassificationResult,
+  LeaveAiSentimentResult,
   LeaveRequestDoc,
   SubmitLeaveRequestOutcome,
 } from '@/features/praktikan/types';
 import { validateLeaveReason } from '@/features/praktikan/utils/leave-validation';
+import { isPraktikanRole } from '@/types/user';
 
 export type LeaveSubmittingStep = 'idle' | 'classifying_ai' | 'saving_firestore';
 
@@ -55,12 +58,15 @@ function buildRejectedOutcome(): SubmitLeaveRequestOutcome {
     aiClassified: false,
     kategoriAI: null,
     aiWarning: null,
+    sentimentAnalyzed: false,
+    sentimenAI: null,
+    sentimentWarning: null,
   };
 }
 
 /**
- * Custom hook untuk mengelola langganan real-time daftar izin Praktikan (FR-17)
- * dan pengiriman pengajuan izin baru ke Firestore (FR-15).
+ * Custom hook untuk mengelola langganan real-time daftar izin Praktikan
+ * dan pengiriman pengajuan izin baru ke Firestore.
  */
 export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
   const { user, profile, status, loading: authLoading, profileError } = useAuth();
@@ -89,7 +95,7 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
 
   const isAuthResolving = authLoading || status === 'loading';
   const activeKey =
-    !isAuthResolving && status === 'authenticated' && uid && role === 'praktikan'
+    !isAuthResolving && status === 'authenticated' && uid && isPraktikanRole(role)
       ? `${uid}:${retryNonce}`
       : null;
 
@@ -160,7 +166,7 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
     if (!profile) {
       return 'Profil pengguna tidak tersedia. Silakan muat ulang atau login kembali.';
     }
-    if (profile.role !== 'praktikan') {
+    if (!isPraktikanRole(profile.role)) {
       return 'Fitur pengajuan izin hanya tersedia untuk akun Praktikan.';
     }
     return null;
@@ -169,7 +175,8 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
   const leaveBySessionId = useMemo<Record<string, LeaveRequestDoc>>(() => {
     const bySession: Record<string, LeaveRequestDoc> = {};
     for (const item of leaveRequests) {
-      // leaveRequests sudah terurut terbaru -> terlama; pertahankan entri pertama per sessionId.
+      // leaveRequests sudah terurut terbaru -> terlama.
+      // Pertahankan entri pertama untuk setiap sessionId.
       if (!Object.prototype.hasOwnProperty.call(bySession, item.sessionId)) {
         bySession[item.sessionId] = item;
       }
@@ -198,7 +205,7 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
         return buildRejectedOutcome();
       }
 
-      if (role !== 'praktikan') {
+      if (!isPraktikanRole(role)) {
         setSubmitError('Hanya akun Praktikan yang dapat mengajukan izin.');
         return buildRejectedOutcome();
       }
@@ -208,7 +215,9 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
         return buildRejectedOutcome();
       }
 
-      const trimmedSessionId = typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
+      const trimmedSessionId =
+        typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
+
       if (!trimmedSessionId) {
         setSubmitError('ID sesi wajib diisi untuk mengajukan izin.');
         return buildRejectedOutcome();
@@ -220,7 +229,8 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
         return buildRejectedOutcome();
       }
 
-      if (Object.prototype.hasOwnProperty.call(leaveBySessionId, trimmedSessionId)) {
+      const existingLeave = leaveBySessionId[trimmedSessionId];
+      if (existingLeave && existingLeave.status !== 'ditolak') {
         setSubmitError('Anda sudah pernah mengajukan izin untuk sesi ini.');
         return buildRejectedOutcome();
       }
@@ -236,8 +246,29 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
         reason: 'Layanan klasifikasi AI belum dijalankan.',
       };
 
+      let sentimentResult: LeaveAiSentimentResult = {
+        ok: false,
+        sentiment: null,
+        reason: 'Analisis sentimen belum dijalankan.',
+      };
+
       try {
-        aiResult = await classifyLeaveReason(input.alasan);
+        // Jalankan klasifikasi kategori melalui layanan AI.
+        // Jika terjadi error tak terduga, pengajuan tetap dilanjutkan.
+        const classificationPromise = classifyLeaveReason(input.alasan).catch(
+          (): LeaveAiClassificationResult => ({
+            ok: false,
+            category: null,
+            reason: 'Layanan klasifikasi AI tidak tersedia.',
+          }),
+        );
+
+        // Jalankan analisis sentimen menggunakan model EDOM lokal.
+        // Kegagalan analisis ditangani oleh service dan tidak menghentikan pengajuan.
+        sentimentResult = analyzeLeaveSentiment(input.alasan);
+
+        // Tunggu klasifikasi kategori, yang memiliki batas waktu 10 detik.
+        aiResult = await classificationPromise;
 
         if (mountedRef.current) {
           setSubmittingStep('saving_firestore');
@@ -249,6 +280,10 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
           nama,
           alasan: input.alasan,
           kategoriAI: aiResult.category,
+          sentimenAI: sentimentResult.sentiment,
+          statusAnalisisAI: sentimentResult.ok
+            ? 'berhasil'
+            : 'tidak_tersedia',
         });
 
         if (mountedRef.current) {
@@ -260,6 +295,11 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
           aiClassified: aiResult.ok,
           kategoriAI: aiResult.category,
           aiWarning: aiResult.ok ? null : aiResult.reason,
+          sentimentAnalyzed: sentimentResult.ok,
+          sentimenAI: sentimentResult.sentiment,
+          sentimentWarning: sentimentResult.ok
+            ? null
+            : sentimentResult.reason,
         };
       } catch (err) {
         if (mountedRef.current) {
@@ -271,6 +311,11 @@ export function usePraktikanLeaveRequests(): UsePraktikanLeaveRequestsResult {
           aiClassified: aiResult.ok,
           kategoriAI: aiResult.category,
           aiWarning: null,
+          sentimentAnalyzed: sentimentResult.ok,
+          sentimenAI: sentimentResult.sentiment,
+          sentimentWarning: sentimentResult.ok
+            ? null
+            : sentimentResult.reason,
         };
       } finally {
         submittingRef.current = false;

@@ -1,50 +1,58 @@
+import { useCameraPermissions } from 'expo-camera';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Linking, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 
+import { EMPTY_CARD, EMPTY_TEXT } from '@/components/common/empty-card';
+import { PAGE_BG } from '@/constants/colors';
 import { useAuth } from '@/context/AuthContext';
+import { useAutoCloseSessions } from '@/features/academic/hooks/use-auto-close-sessions';
+import { subscribeRoomLocation, type RoomLocation } from '@/features/academic/services/catalog-service';
+import { isQrExpired, parseQrPayload } from '@/features/attendance-qr/qr-token';
 import { useDeviceLocation } from '@/features/location/hooks/use-device-location';
-import {
-  subscribeLaboratoryById,
-  type LaboratoryLocation,
-} from '@/features/assistant/services/laboratory-service';
 import type { DeviceCoordinates } from '@/features/location/types';
+import { checkWithinRadius, formatDistance } from '@/features/location/utils/geo';
+import AttendanceResultModal, {
+  type AttendanceResult,
+} from '@/features/praktikan/components/attendance/attendance-result-modal';
+import LocationCheckCard, {
+  AttendanceActions,
+  type LocationCheckState,
+} from '@/features/praktikan/components/attendance/location-check-card';
+import QrScannerModal from '@/features/praktikan/components/attendance/qr-scanner-modal';
+import HistoryHeader from '@/features/praktikan/components/history-header';
+import { LeaveRequestSheet } from '@/features/praktikan/components/leave-request-sheet';
 import {
-  checkWithinRadius,
-  formatDistance,
-  type RadiusCheckResult,
-} from '@/features/location/utils/geo';
+  DETAIL_COLORS as C,
+  DetailHeading,
+  detailStyles,
+  InfoPill,
+  PillStack,
+  SessionHeading,
+  SessionInfoPills,
+} from '@/features/praktikan/components/session-detail-ui';
 import {
   PraktikanEmptyState,
   PraktikanErrorState,
-  PraktikanInlineErrorBanner,
   PraktikanLoadingState,
 } from '@/features/praktikan/components/praktikan-state-view';
+import { usePraktikanLeaveRequests } from '@/features/praktikan/hooks/use-praktikan-leave-requests';
 import { useSessionAttendance } from '@/features/praktikan/hooks/use-session-attendance';
-import { BackLink, Chip, classColor, MetaLine, Tile, UI } from '@/features/praktikan/ui/praktikan-ui';
+import { isAttendancePresent } from '@/features/praktikan/services/praktikan-attendance';
 import { subscribeSessionById } from '@/features/praktikan/services/praktikan-sessions';
 import type { PraktikanSession } from '@/features/praktikan/types';
-import {
-  formatAttendanceTimeWIB,
-  formatMeetingTitle,
-} from '@/features/praktikan/utils/format';
-import { formatClock, formatSessionDate } from '@/utils/session-time';
-import { FONT } from '@/constants/fonts';
+import { formatAttendanceTimeWIB } from '@/features/praktikan/utils/format';
+import { showLeaveSubmitSuccessAlert } from '@/features/praktikan/utils/leave-feedback';
+import { isPraktikanRole } from '@/types/user';
 
 /** Lokasi yang lebih tua dari ini diambil ulang sebelum presensi dikirim. */
 const LOCATION_MAX_AGE_MS = 60_000;
 
 /**
- * Halaman presensi berbasis lokasi, terpisah dari Detail Sesi (FR-01 s.d. FR-08).
+ * Sesi & Presensi Praktikan (frame Figma "SESI & PRESENSI"). Presensi dilakukan dengan
+ * memindai QR dari Asprak selama sesi dibuka, dengan syarat lokasi di dalam radius
+ * presensi. Cek lokasi berjalan otomatis saat halaman dibuka (bila belum presensi) dan
+ * bisa diulang lewat tombol Coba Lagi.
  */
 export default function AttendanceScreen() {
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
@@ -55,50 +63,74 @@ export default function AttendanceScreen() {
     return <PraktikanLoadingState fullScreen message="Memeriksa akun..." />;
   }
 
-  if (role !== 'praktikan') {
+  if (!isPraktikanRole(role)) {
     return (
-      <ScreenShell>
+      <Shell>
         <PraktikanEmptyState
           title="Khusus Praktikan"
           message="Halaman presensi hanya dapat digunakan oleh akun Praktikan."
           actionLabel="Kembali"
-          onAction={() => router.back()}
+          onAction={goBack}
         />
-      </ScreenShell>
+      </Shell>
     );
   }
 
   return <AttendanceContent sessionId={trimmedId} />;
 }
 
+function goBack() {
+  if (router.canGoBack()) router.back();
+  else router.navigate('/');
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <View style={styles.page}>
+      <StatusBar barStyle="dark-content" />
+      <HistoryHeader title="Sesi & Presensi" art="circles" onBack={goBack} />
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {children}
+      </ScrollView>
+    </View>
+  );
+}
+
 function AttendanceContent({ sessionId }: { sessionId: string }) {
   const [session, setSession] = useState<PraktikanSession | null>(null);
+  // Sesi yang lewat jam selesai ditutup otomatis walau halaman ini dibuka langsung.
+  useAutoCloseSessions(session ? [session] : []);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
-  const [lab, setLab] = useState<LaboratoryLocation | null>(null);
+  const [lab, setLab] = useState<RoomLocation | null>(null);
   const [labLoading, setLabLoading] = useState(false);
   const [labError, setLabError] = useState<string | null>(null);
 
-  const [successInfo, setSuccessInfo] = useState<RadiusCheckResult | null>(null);
+  const [scannerVisible, setScannerVisible] = useState(false);
+  const [result, setResult] = useState<AttendanceResult | null>(null);
+  const [leaveSheetVisible, setLeaveSheetVisible] = useState(false);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
 
   const {
     attendance,
     loading: attendanceLoading,
-    submitting,
     error: submitError,
     submitAttendance,
     clearError,
-    retry: retryAttendance,
   } = useSessionAttendance(sessionId);
 
+  const { coords, loading: locating, error: locationError, refresh: refreshLocation } = useDeviceLocation();
+
   const {
-    coords,
-    loading: locating,
-    error: locationError,
-    refresh: refreshLocation,
-  } = useDeviceLocation();
+    leaveBySessionId,
+    submitting: leaveSubmitting,
+    submittingStep: leaveSubmittingStep,
+    submitError: leaveSubmitError,
+    submitLeaveRequest,
+    clearSubmitError: clearLeaveSubmitError,
+  } = usePraktikanLeaveRequests();
 
   useEffect(() => {
     if (!sessionId) {
@@ -107,7 +139,6 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
       setSessionError('ID sesi tidak valid.');
       return;
     }
-
     setSessionLoading(true);
     setSessionError(null);
     const unsubscribe = subscribeSessionById(
@@ -134,12 +165,11 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
       setLabError(null);
       return;
     }
-
     setLabLoading(true);
     setLabError(null);
     let unsubscribe: () => void;
     try {
-      unsubscribe = subscribeLaboratoryById(
+      unsubscribe = subscribeRoomLocation(
         labId,
         (next) => {
           setLab(next);
@@ -152,7 +182,6 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
         },
       );
     } catch (err) {
-      // labId sesi tidak termasuk 4 titik lokasi yang dikenal.
       setLab(null);
       setLabError(err instanceof Error ? err.message : 'Titik lokasi sesi tidak valid.');
       setLabLoading(false);
@@ -161,542 +190,302 @@ function AttendanceContent({ sessionId }: { sessionId: string }) {
     return () => unsubscribe();
   }, [labId, retryNonce]);
 
+  const isOpen = session?.status === 'dibuka';
+  // Ada dokumen presensi = sudah tercatat; hadir kecuali dikoreksi Asprak jadi tidak hadir.
+  const recorded = attendance !== null;
+  const attended = isAttendancePresent(attendance);
+  const markedLeave = attendance?.status === 'izin';
+  const markedAbsent = recorded && !attended && !markedLeave;
+
+  // Cek lokasi otomatis sekali setiap halaman dibuka, selama belum presensi.
+  const autoLocated = useRef(false);
+  useEffect(() => {
+    if (autoLocated.current) return;
+    if (!isOpen || recorded || attendanceLoading || !lab) return;
+    autoLocated.current = true;
+    void refreshLocation();
+  }, [isOpen, recorded, attendanceLoading, lab, refreshLocation]);
+
   if (sessionLoading && !session) {
     return <PraktikanLoadingState fullScreen message="Memuat informasi sesi..." />;
   }
 
   if (!session) {
     return (
-      <ScreenShell>
+      <Shell>
         {sessionError ? (
           <PraktikanErrorState
             title="Gagal Memuat Sesi"
             message={sessionError}
             onRetry={() => setRetryNonce((n) => n + 1)}
             secondaryActionLabel="Kembali"
-            onSecondaryAction={() => router.back()}
+            onSecondaryAction={goBack}
           />
         ) : (
           <PraktikanEmptyState
             title="Sesi Tidak Ditemukan"
             message="Data sesi praktikum tidak tersedia atau sudah dihapus."
             actionLabel="Kembali"
-            onAction={() => router.back()}
+            onAction={goBack}
           />
         )}
-      </ScreenShell>
+      </Shell>
     );
   }
 
-  const radiusCheck: RadiusCheckResult | null =
-    coords && lab ? checkWithinRadius(coords, lab, lab.radius) : null;
+  const sessionLeave = leaveBySessionId[session.id] ?? null;
+  const approvedLeave = sessionLeave?.status === 'diterima' ? sessionLeave : null;
 
-  const isOpen = session.status === 'dibuka';
-  const alreadyAttended = attendance !== null;
-  const labReady = lab !== null;
-  const canSubmit =
-    isOpen &&
-    !alreadyAttended &&
-    !attendanceLoading &&
-    labReady &&
-    radiusCheck?.withinRadius === true &&
-    !submitting &&
-    !locating;
+  // ---------- Status presensi ----------
+  let statusValue: string;
+  let statusColor: string | undefined;
+  if (attended) {
+    statusValue = isOpen ? 'Sudah Presensi' : 'Hadir';
+    statusColor = C.green;
+  } else if (markedAbsent) {
+    statusValue = 'Tidak Hadir';
+    statusColor = C.red;
+  } else if (markedLeave || approvedLeave) {
+    statusValue = 'Izin';
+    statusColor = C.yellow;
+  } else if (session.status === 'ditutup') {
+    statusValue = 'Tidak Hadir';
+    statusColor = C.red;
+  } else if (session.status === 'dijadwalkan') {
+    statusValue = 'Sesi Belum Dibuka';
+    statusColor = C.muted;
+  } else {
+    statusValue = 'Belum Presensi';
+  }
 
-  async function handleSubmit() {
-    if (!canSubmit || !coords) return;
+  // Koreksi Asprak (FR-16) menyimpan correctedBy; presensi QR oleh Praktikan sendiri.
+  const attendanceBy = attendance?.correctedBy ? 'Asisten Praktikum' : 'Praktikan';
+  const attendanceTime = attendance ? (attendance.correctedBy ? (attendance.correctedAt ?? attendance.waktu) : attendance.waktu) : null;
+  const canAttend = isOpen && !recorded && !approvedLeave && !attendanceLoading;
+
+  // ---------- Kartu Cek Lokasi ----------
+  let locationState: LocationCheckState;
+  if (labError || (!labLoading && !lab)) {
+    locationState = {
+      kind: 'error',
+      message: labError ?? 'Titik lokasi sesi ini belum diatur asisten. Presensi belum dapat dilakukan.',
+    };
+  } else if (locating || labLoading || (!coords && !locationError)) {
+    locationState = { kind: 'checking' };
+  } else if (locationError) {
+    locationState = {
+      kind: 'error',
+      message:
+        locationError.reason === 'permission-denied' ||
+        locationError.reason === 'permission-blocked' ||
+        locationError.reason === 'services-disabled'
+          ? locationError.message
+          : 'Lokasi tidak dapat diperoleh.\nPastikan sinyal GPS baik lalu coba lagi.',
+    };
+  } else if (coords && lab) {
+    const check = checkWithinRadius(coords, lab, lab.radius);
+    locationState = check.withinRadius
+      ? { kind: 'inside', latitude: coords.latitude, longitude: coords.longitude }
+      : {
+          kind: 'outside',
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          distanceText: formatDistance(check.distance),
+          radiusText: formatDistance(lab.radius),
+        };
+  } else {
+    locationState = { kind: 'checking' };
+  }
+
+  const cameraEnabled = canAttend && locationState.kind === 'inside' && result === null;
+
+  // Izin: pengajuan baru, ajukan ulang (ditolak), atau lihat pengajuan yang sedang diproses.
+  const leavePending = sessionLeave?.status === 'menunggu';
+  const showLeaveButton = !recorded && !approvedLeave && session.status !== 'ditutup';
+
+  async function handleOpenCamera() {
+    if (!cameraEnabled) return;
+    let permission = cameraPermission;
+    if (!permission?.granted) {
+      permission = await requestCameraPermission();
+    }
+    if (!permission?.granted) {
+      Alert.alert(
+        'Izin Kamera Dibutuhkan',
+        'Izinkan SiPrak mengakses kamera untuk memindai QR presensi dari asisten praktikum.',
+        permission?.canAskAgain === false
+          ? [
+              { text: 'Batal', style: 'cancel' },
+              { text: 'Buka Pengaturan', onPress: () => void Linking.openSettings() },
+            ]
+          : [{ text: 'OK' }],
+      );
+      return;
+    }
     clearError();
+    setScannerVisible(true);
+  }
 
+  async function handleScanned(data: string) {
+    setScannerVisible(false);
+    const parsed = parseQrPayload(data);
+    if (!parsed) {
+      setResult({ kind: 'failed', reason: 'QR yang dipindai bukan QR presensi SiPrak.' });
+      return;
+    }
+    if (parsed.sessionId !== sessionId) {
+      setResult({ kind: 'failed', reason: 'QR ini milik sesi praktikum lain.' });
+      return;
+    }
+    if (isQrExpired(parsed.expiresAt)) {
+      setResult({ kind: 'failed', reason: 'QR sudah kedaluwarsa. Minta asisten praktikum memperbarui QR, lalu pindai lagi.' });
+      return;
+    }
+
+    setResult({ kind: 'processing' });
     let location: DeviceCoordinates | null = coords;
-    if (Date.now() - coords.timestamp > LOCATION_MAX_AGE_MS) {
+    if (!location || Date.now() - location.timestamp > LOCATION_MAX_AGE_MS) {
       location = await refreshLocation();
-      if (!location) return;
+    }
+    if (!location) {
+      setResult({ kind: 'failed', reason: 'Lokasi tidak dapat diperoleh. Pastikan GPS aktif lalu coba lagi.' });
+      return;
     }
 
-    const result = await submitAttendance(location);
-    if (result) {
-      setSuccessInfo(result.check);
-    }
+    const submitted = await submitAttendance(location, parsed.token);
+    setResult(submitted ? { kind: 'success' } : { kind: 'failed' });
   }
 
   return (
-    <ScreenShell scroll>
-      <BackLink label="Kembali" onPress={() => router.back()} />
+    <Shell>
+      <SessionHeading session={session} />
+      <SessionInfoPills session={session} />
 
-      <Tile color={classColor(session.classId ?? session.practicumName)}>
-        <Chip
-          label={isOpen ? 'Presensi dibuka' : session.status === 'ditutup' ? 'Sesi selesai' : 'Belum dibuka'}
-          tone={isOpen ? 'solid' : 'neutral'}
+      <View style={detailStyles.sectionGap} />
+      <DetailHeading title="Presensi" />
+
+      <PillStack>
+        <InfoPill icon="infoBold" label="Status: " value={statusValue} valueColor={statusColor} />
+        {recorded ? (
+          <>
+            <InfoPill
+              icon="timeBold"
+              text={`${markedAbsent ? 'Dikoreksi pada' : 'Presensi pada'}: ${formatAttendanceTimeWIB(attendanceTime) ?? '-'}`}
+            />
+            <InfoPill icon="profileBold" text={`${markedAbsent ? 'Dikoreksi oleh' : 'Presensi oleh'}: ${attendanceBy}`} />
+          </>
+        ) : approvedLeave ? (
+          <>
+            <InfoPill
+              icon="timeBold"
+              text={`Presensi pada: ${formatAttendanceTimeWIB(approvedLeave.reviewedAt ?? null) ?? '-'}`}
+            />
+            <InfoPill icon="profileBold" text="Presensi oleh: Asisten Praktikum" />
+          </>
+        ) : sessionLeave ? (
+          <InfoPill
+            icon="permit"
+            label="Pengajuan izin: "
+            value={leavePending ? 'Menunggu keputusan' : 'Ditolak'}
+            valueColor={leavePending ? C.yellow : C.red}
+          />
+        ) : null}
+      </PillStack>
+
+      {canAttend ? (
+        <LocationCheckCard
+          state={locationState}
+          onRetry={() => {
+            if (labError || (!labLoading && !lab)) setRetryNonce((n) => n + 1);
+            else void refreshLocation();
+          }}
         />
-        <Text style={styles.title}>{session.practicumName}</Text>
-        <Text style={styles.heroModule}>{formatMeetingTitle(session.moduleTitle)}</Text>
-        <View style={styles.heroMeta}>
-          {session.waktuMulai ? (
-            <>
-              <MetaLine icon="date" textStyle={styles.heroMetaText}>{formatSessionDate(session.waktuMulai)}</MetaLine>
-              {session.waktuSelesai ? (
-                <MetaLine icon="time" textStyle={styles.heroMetaText}>
-                  {formatClock(session.waktuMulai)} - {formatClock(session.waktuSelesai)} WIB
-                </MetaLine>
-              ) : null}
-            </>
-          ) : (
-            <MetaLine icon="time" textStyle={styles.heroMetaText}>{session.scheduleTime}</MetaLine>
-          )}
-          <MetaLine icon="place" textStyle={styles.heroMetaText}>{session.classRoom}</MetaLine>
+      ) : session.status === 'dijadwalkan' && !approvedLeave ? (
+        <View style={styles.notice}>
+          <Text style={styles.noticeText}>Presensi dapat dilakukan setelah asisten membuka sesi.</Text>
         </View>
-      </Tile>
-
-      {sessionError ? (
-        <PraktikanInlineErrorBanner
-          title="Sinkronisasi Sesi Terganggu"
-          message={sessionError}
-          onRetry={() => setRetryNonce((n) => n + 1)}
-        />
       ) : null}
 
-      <View style={styles.card}>
-        <Info
-          label="Titik Lokasi Presensi"
-          value={
-            !labId
-              ? 'Belum diatur Asisten'
-              : labLoading
-                ? 'Memuat...'
-                : lab
-                  ? `${lab.name} · radius ${formatDistance(lab.radius)}`
-                  : 'Koordinat belum diatur Asisten'
+      <AttendanceActions
+        showLeave={showLeaveButton}
+        leaveLabel={leavePending ? 'Lihat Izin' : 'Ajukan Izin'}
+        onLeave={() => {
+          if (leavePending && sessionLeave) {
+            router.push({ pathname: '/leave/[id]', params: { id: sessionLeave.id } });
+            return;
           }
-          last
-        />
-      </View>
-
-      <StatusNotice
-        isOpen={isOpen}
-        status={session.status}
-        alreadyAttended={alreadyAttended}
-        attendanceTime={formatAttendanceTimeWIB(attendance?.waktu ?? null)}
-        attendanceDistance={successInfo?.distance ?? attendance?.jarak ?? null}
-        labMissing={!labId || (!labLoading && !lab)}
-        labError={labError}
+          clearLeaveSubmitError();
+          setLeaveSheetVisible(true);
+        }}
+        showCamera={canAttend}
+        cameraEnabled={cameraEnabled}
+        onCamera={() => void handleOpenCamera()}
       />
 
-      {isOpen && !alreadyAttended && labReady ? (
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Pemeriksaan Lokasi</Text>
+      <QrScannerModal
+        visible={scannerVisible}
+        coords={coords}
+        onClose={() => setScannerVisible(false)}
+        onScanned={(data) => void handleScanned(data)}
+      />
 
-          <LocationResult
-            locating={locating}
-            errorMessage={locationError?.message ?? null}
-            coords={coords}
-            check={radiusCheck}
-            lab={lab}
-          />
+      <AttendanceResultModal
+        result={result?.kind === 'failed' ? { kind: 'failed', reason: result.reason ?? submitError } : result}
+        onContinue={() => setResult(null)}
+        onDismiss={() => setResult(null)}
+        onRetry={() => {
+          // Gagal: langsung kembali ke kamera untuk scan ulang.
+          setResult(null);
+          clearError();
+          setScannerVisible(true);
+        }}
+      />
 
-          <Pressable
-            accessibilityRole="button"
-            disabled={locating || submitting}
-            onPress={() => void refreshLocation()}
-            style={({ pressed }) => [
-              styles.secondaryButton,
-              (locating || submitting) && styles.disabled,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.secondaryButtonText}>
-              {coords || locationError ? 'Periksa Ulang Lokasi' : 'Periksa Lokasi Saya'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !canSubmit }}
-            disabled={!canSubmit}
-            onPress={() => void handleSubmit()}
-            style={({ pressed }) => [
-              styles.primaryButton,
-              !canSubmit && styles.primaryButtonDisabled,
-              pressed && canSubmit && styles.pressed,
-            ]}
-          >
-            {submitting ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text
-                style={[
-                  styles.primaryButtonText,
-                  !canSubmit && styles.primaryButtonTextDisabled,
-                ]}
-              >
-                Kirim Presensi
-              </Text>
-            )}
-          </Pressable>
-
-          {submitError ? (
-            <PraktikanInlineErrorBanner
-              title="Presensi Gagal"
-              message={submitError}
-              onRetry={retryAttendance}
-              retryLabel="Muat Ulang Status"
-              onDismiss={clearError}
-            />
-          ) : null}
-        </View>
-      ) : null}
-    </ScreenShell>
-  );
-}
-
-function ScreenShell({
-  children,
-  scroll = false,
-}: {
-  children: React.ReactNode;
-  scroll?: boolean;
-}) {
-  return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" />
-      {scroll ? (
-        <ScrollView contentContainerStyle={styles.content}>{children}</ScrollView>
-      ) : (
-        <View style={styles.stateScreenPadding}>{children}</View>
-      )}
-    </SafeAreaView>
-  );
-}
-
-function StatusNotice({
-  isOpen,
-  status,
-  alreadyAttended,
-  attendanceTime,
-  attendanceDistance,
-  labMissing,
-  labError,
-}: {
-  isOpen: boolean;
-  status: PraktikanSession['status'];
-  alreadyAttended: boolean;
-  attendanceTime: string | null;
-  attendanceDistance: number | null;
-  labMissing: boolean;
-  labError: string | null;
-}) {
-  if (alreadyAttended) {
-    return (
-      <Notice tone="success" title="Presensi Tercatat">
-        {attendanceTime ? `Kamu sudah presensi pada ${attendanceTime}.` : 'Kamu sudah presensi pada sesi ini.'}
-        {attendanceDistance !== null
-          ? ` Jarak saat presensi: ${formatDistance(attendanceDistance)}.`
-          : ''}
-      </Notice>
-    );
-  }
-
-  if (!isOpen) {
-    return (
-      <Notice tone="neutral" title={status === 'ditutup' ? 'Sesi Sudah Ditutup' : 'Sesi Belum Dibuka'}>
-        {status === 'ditutup'
-          ? 'Presensi tidak dapat dilakukan karena sesi sudah ditutup Asisten.'
-          : 'Presensi dapat dilakukan setelah Asisten membuka sesi.'}
-      </Notice>
-    );
-  }
-
-  if (labError) {
-    return (
-      <Notice tone="danger" title="Titik Lokasi Gagal Dimuat">
-        {labError}
-      </Notice>
-    );
-  }
-
-  if (labMissing) {
-    return (
-      <Notice tone="warning" title="Lokasi Sesi Belum Diatur">
-        Asisten belum mengatur titik lokasi atau koordinatnya untuk sesi ini, sehingga presensi
-        belum dapat dilakukan.
-      </Notice>
-    );
-  }
-
-  return null;
-}
-
-function LocationResult({
-  locating,
-  errorMessage,
-  coords,
-  check,
-  lab,
-}: {
-  locating: boolean;
-  errorMessage: string | null;
-  coords: DeviceCoordinates | null;
-  check: RadiusCheckResult | null;
-  lab: LaboratoryLocation | null;
-}) {
-  if (locating) {
-    return (
-      <View style={[styles.notice, styles.noticeNeutral, styles.row]}>
-        <ActivityIndicator color="#404040" />
-        <Text style={styles.noticeText}>Mengambil lokasi perangkat...</Text>
-      </View>
-    );
-  }
-
-  if (errorMessage) {
-    return (
-      <Notice tone="danger" title="Lokasi Tidak Dapat Diperoleh">
-        {errorMessage}
-      </Notice>
-    );
-  }
-
-  if (!coords || !check || !lab) {
-    return (
-      <Notice tone="neutral" title="Lokasi Belum Diperiksa">
-        Tekan &quot;Periksa Lokasi Saya&quot; untuk memastikan kamu berada di {lab?.name ?? 'lokasi sesi'}.
-      </Notice>
-    );
-  }
-
-  const accuracyText =
-    coords.accuracy !== null ? ` Akurasi GPS ±${formatDistance(coords.accuracy)}.` : '';
-  const mockedText = coords.mocked
-    ? ' Perangkat terdeteksi memakai lokasi simulasi.'
-    : '';
-
-  return check.withinRadius ? (
-    <Notice tone="success" title="Di Dalam Radius">
-      Kamu berada {formatDistance(check.distance)} dari {lab.name} (batas{' '}
-      {formatDistance(check.radius)}). Presensi dapat dikirim.{accuracyText}
-      {mockedText}
-    </Notice>
-  ) : (
-    <Notice tone="danger" title="Di Luar Radius">
-      Kamu berada {formatDistance(check.distance)} dari {lab.name}, melebihi batas{' '}
-      {formatDistance(check.radius)}. Mendekatlah ke lokasi lalu periksa ulang.{accuracyText}
-      {mockedText}
-    </Notice>
-  );
-}
-
-type NoticeTone = 'success' | 'danger' | 'warning' | 'neutral';
-
-function Notice({
-  tone,
-  title,
-  children,
-}: {
-  tone: NoticeTone;
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <View
-      style={[
-        styles.notice,
-        tone === 'success' && styles.noticeSuccess,
-        tone === 'danger' && styles.noticeDanger,
-        tone === 'warning' && styles.noticeWarning,
-        tone === 'neutral' && styles.noticeNeutral,
-      ]}
-    >
-      <Text
-        style={[
-          styles.noticeTitle,
-          tone === 'success' && styles.noticeTitleSuccess,
-          tone === 'danger' && styles.noticeTitleDanger,
-          tone === 'warning' && styles.noticeTitleWarning,
-        ]}
-      >
-        {title}
-      </Text>
-      <Text
-        style={[
-          styles.noticeText,
-          tone !== 'neutral' && styles.noticeTextOnColor,
-        ]}
-      >
-        {children}
-      </Text>
-    </View>
-  );
-}
-
-function Info({ label, value, last = false }: { label: string; value: string; last?: boolean }) {
-  return (
-    <View style={[styles.infoRow, last && styles.infoRowLast]}>
-      <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={styles.infoValue}>{value}</Text>
-    </View>
+      <LeaveRequestSheet
+        visible={leaveSheetVisible}
+        sessions={[session]}
+        preselectedSession={session}
+        attendanceBySessionId={attendance ? { [session.id]: attendance } : {}}
+        leaveBySessionId={leaveBySessionId}
+        submitting={leaveSubmitting}
+        submittingStep={leaveSubmittingStep}
+        error={leaveSubmitError}
+        onClearError={clearLeaveSubmitError}
+        onCancel={() => {
+          if (!leaveSubmitting) {
+            clearLeaveSubmitError();
+            setLeaveSheetVisible(false);
+          }
+        }}
+        onSubmit={async (targetSessionId, alasan) => {
+          const outcome = await submitLeaveRequest({ sessionId: targetSessionId, alasan });
+          if (outcome.ok) {
+            setLeaveSheetVisible(false);
+            showLeaveSubmitSuccessAlert(outcome);
+          }
+          return outcome;
+        }}
+      />
+    </Shell>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    backgroundColor: '#FFFFFF',
+  page: {
+    backgroundColor: PAGE_BG,
     flex: 1,
   },
   content: {
-    gap: 18,
-    padding: UI.padding,
-    paddingTop: 16,
     paddingBottom: 40,
-  },
-  heroModule: {
-    fontFamily: FONT.regular,
-    color: UI.onColor,
-    fontSize: 15,
-  },
-  heroMeta: {
-    gap: 1,
-    marginTop: 4,
-  },
-  heroMetaText: {
-    fontFamily: FONT.regular,
-    color: UI.onColor,
-    fontSize: 14,
-  },
-  stateScreenPadding: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 20,
-  },
-  title: {
-    fontFamily: FONT.extrabold,
-    color: UI.onColor,
-    fontSize: 26,
-    letterSpacing: -0.5,
-    lineHeight: 30,
-  },
-  card: {
-    backgroundColor: UI.page,
-    borderColor: UI.border,
-    borderWidth: 1,
-    borderRadius: UI.radiusCard,
-    paddingHorizontal: 18,
-  },
-  infoRow: {
-    borderBottomColor: '#E5E5E5',
-    borderBottomWidth: 1,
-    gap: 5,
-    paddingVertical: 14,
-  },
-  infoRowLast: {
-    borderBottomWidth: 0,
-  },
-  infoLabel: {
-    fontFamily: FONT.semibold,
-    color: '#666666',
-    fontSize: 12,
-  },
-  infoValue: {
-    fontFamily: FONT.semibold,
-    color: '#000000',
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  section: {
-    gap: 12,
-  },
-  sectionTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    fontSize: 16,
+    paddingHorizontal: 26,
+    paddingTop: 22,
   },
   notice: {
-    borderRadius: 20,
-    borderWidth: 1,
-    gap: 4,
-    padding: 14,
-  },
-  row: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 10,
-  },
-  // Sukses = oranye; gagal & peringatan = merah (teks putih); netral = putih bergaris.
-  noticeSuccess: {
-    backgroundColor: UI.accent,
-    borderColor: UI.accent,
-  },
-  noticeDanger: {
-    backgroundColor: UI.danger,
-    borderColor: UI.danger,
-  },
-  noticeWarning: {
-    backgroundColor: UI.danger,
-    borderColor: UI.danger,
-  },
-  noticeNeutral: {
-    backgroundColor: UI.page,
-    borderColor: UI.border,
-  },
-  noticeTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    fontSize: 14,
-  },
-  noticeTitleSuccess: {
-    color: UI.onColor,
-  },
-  noticeTitleDanger: {
-    color: UI.onColor,
-  },
-  noticeTitleWarning: {
-    color: UI.onColor,
-  },
-  noticeTextOnColor: {
-    color: UI.onColor,
+    ...EMPTY_CARD,
+    marginTop: 11,
+    minHeight: 81,
   },
   noticeText: {
-    fontFamily: FONT.regular,
-    color: '#404040',
-    fontSize: 13,
-    lineHeight: 20,
-  },
-  primaryButton: {
-    alignItems: 'center',
-    backgroundColor: UI.ink,
-    borderRadius: 999,
-    minHeight: 52,
-    justifyContent: 'center',
-    padding: 16,
-  },
-  primaryButtonDisabled: {
-    backgroundColor: '#E5E5E5',
-  },
-  primaryButtonText: {
-    fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 15,
-  },
-  primaryButtonTextDisabled: {
-    color: '#737373',
-  },
-  secondaryButton: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: UI.ink,
-    borderRadius: 999,
-    borderWidth: 1.5,
-    minHeight: 48,
-    justifyContent: 'center',
-    padding: 14,
-  },
-  secondaryButtonText: {
-    fontFamily: FONT.bold,
-    color: '#000000',
-    fontSize: 15,
-  },
-  disabled: {
-    opacity: 0.5,
-  },
-  pressed: {
-    opacity: 0.65,
+    ...EMPTY_TEXT,
   },
 });

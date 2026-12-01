@@ -12,7 +12,10 @@ export type NotificationEventType =
   | 'session_opened'
   | 'schedule_changed'
   | 'leave_accepted'
-  | 'leave_rejected';
+  | 'leave_rejected'
+  | 'attendance_updated'
+  | 'class_joined'
+  | 'leave_submitted';
 
 export interface NotificationPayload {
   type: NotificationEventType;

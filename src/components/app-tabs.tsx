@@ -4,11 +4,43 @@ import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { FigmaIcon, type FigmaIconName } from '@/components/common/FigmaIcon';
+import { PAGE_BG } from '@/constants/colors';
 
-const INK = '#111014';
+// Warna navbar sesuai desain Figma: pil hitam, tab aktif lingkaran putih + ikon oranye.
+const INK = '#000000';
 const ON_INK = '#FFFFFF';
+const ACTIVE_ICON = '#F47321';
 
-type IconName = 'home' | 'history' | 'leave' | 'map' | 'profile' | 'class' | 'session';
+/** Tinggi pil navbar (desain 350 x 75). */
+export const TAB_BAR_HEIGHT = 75;
+
+/** Jarak bawah navbar melayang dari tepi layar (safe area, minimal 12). */
+function useTabBarBottom(): number {
+  return Math.max(useSafeAreaInsets().bottom, 12);
+}
+
+/**
+ * Tinggi total area yang ditutupi navbar melayang, diukur dari tepi bawah layar.
+ * Dipakai halaman yang tidak digulir agar kontennya berhenti di atas navbar.
+ */
+export function useTabBarOverlap(): number {
+  return TAB_BAR_HEIGHT + useTabBarBottom();
+}
+
+/** Ikon Iconly dari Figma: versi Bold saat tab aktif, versi garis saat tidak aktif. */
+const FIGMA_TAB_ICON: Partial<Record<IconName, { line: FigmaIconName; bold: FigmaIconName }>> = {
+  home: { line: 'home', bold: 'homeBold' },
+  history: { line: 'attendanceBills', bold: 'attendanceBillsBold' },
+  leave: { line: 'permit', bold: 'permitBold' },
+  map: { line: 'location', bold: 'locationBold' },
+  profile: { line: 'profile', bold: 'profileBold' },
+  class: { line: 'class', bold: 'classBold' },
+  session: { line: 'session', bold: 'sessionBold' },
+  management: { line: 'management', bold: 'managementBold' },
+};
+
+type IconName = 'home' | 'history' | 'leave' | 'map' | 'profile' | 'class' | 'session' | 'lab' | 'management';
 
 function TabIcon({ name, color }: { name: IconName; color: string }) {
   const stroke = { stroke: color, strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
@@ -55,6 +87,12 @@ function TabIcon({ name, color }: { name: IconName; color: string }) {
           <Path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" {...stroke} />
         </>
       ) : null}
+      {name === 'lab' ? (
+        <>
+          <Path d="M9 3.5h6M10 3.5v5.2L5.2 17a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 8.7V3.5" {...stroke} />
+          <Path d="M7.5 14.5h9" {...stroke} />
+        </>
+      ) : null}
     </Svg>
   );
 }
@@ -82,18 +120,26 @@ function TabButton({ icon, label, path, isFocused: _isFocused, ref: _ref, ...pro
       // dan style berbentuk fungsi akan terbuang di proses itu.
       style={[styles.item, isFocused && styles.itemActive]}
     >
-      <TabIcon name={icon} color={isFocused ? INK : ON_INK} />
+      {FIGMA_TAB_ICON[icon] ? (
+        <FigmaIcon
+          name={isFocused ? FIGMA_TAB_ICON[icon]!.bold : FIGMA_TAB_ICON[icon]!.line}
+          size={24}
+          color={isFocused ? ACTIVE_ICON : ON_INK}
+        />
+      ) : (
+        <TabIcon name={icon} color={isFocused ? ACTIVE_ICON : ON_INK} />
+      )}
     </Pressable>
   );
 }
 
 function Pill({ children }: { children: ReactNode }) {
-  const insets = useSafeAreaInsets();
+  const bottom = useTabBarBottom();
   return (
     // Melayang di atas konten: area di sekitar pill transparan dan tidak menangkap sentuhan.
     <View
       pointerEvents="box-none"
-      style={[styles.barArea, { paddingBottom: Math.max(insets.bottom, 12) }]}
+      style={[styles.barArea, { paddingBottom: bottom }]}
     >
       <View style={styles.pill}>{children}</View>
     </View>
@@ -131,7 +177,7 @@ export function PillTabs({ tabs }: { tabs: PillTab[] }) {
 
 const PRAKTIKAN_TABS: PillTab[] = [
   { name: 'schedule', path: '/schedule', icon: 'home', label: 'Jadwal' },
-  { name: 'explore', path: '/explore', icon: 'history', label: 'Riwayat' },
+  { name: 'explore', path: '/explore', icon: 'history', label: 'Presensi & Tagihan' },
   { name: 'leave', path: '/leave', icon: 'leave', label: 'Izin' },
   { name: 'maps', path: '/maps', icon: 'map', label: 'Peta' },
   { name: 'profile', path: '/profile', icon: 'profile', label: 'Profil' },
@@ -144,7 +190,7 @@ export default function AppTabs() {
 
 const styles = StyleSheet.create({
   root: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: PAGE_BG,
     flex: 1,
   },
   slot: {
@@ -153,16 +199,18 @@ const styles = StyleSheet.create({
   barArea: {
     bottom: 0,
     left: 0,
-    paddingHorizontal: 20,
+    paddingHorizontal: 26,
     position: 'absolute',
     right: 0,
   },
+  // 350 x 75 pada desain; lingkaran 62.5.
   pill: {
     alignItems: 'center',
     backgroundColor: INK,
-    borderRadius: 40,
+    borderRadius: 37.5,
     flexDirection: 'row',
-    padding: 6,
+    height: TAB_BAR_HEIGHT,
+    paddingHorizontal: 6,
   },
   // space-between + padding pill 6 -> jarak lingkaran ke tepi kiri/kanan sama dengan ke atas/bawah.
   tabList: {
@@ -172,10 +220,10 @@ const styles = StyleSheet.create({
   },
   item: {
     alignItems: 'center',
-    borderRadius: 30,
-    height: 60,
+    borderRadius: 31.25,
+    height: 62.5,
     justifyContent: 'center',
-    width: 60,
+    width: 62.5,
   },
   itemActive: {
     backgroundColor: ON_INK,

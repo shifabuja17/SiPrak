@@ -15,7 +15,6 @@ import {
   StatusBar,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import MapView, {
@@ -24,29 +23,23 @@ import MapView, {
   type LatLng,
   type Region,
 } from 'react-native-maps';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Path, Circle as SvgCircle } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import StatusBadge from '@/components/common/StatusBadge';
 import { FONT } from '@/constants/fonts';
 import { useAuth } from '@/context/AuthContext';
-import {
-  ensureDefaultLaboratories,
-  subscribeLaboratories,
-  type LaboratoryId,
-  type LaboratoryLocation,
-} from '@/features/assistant/services/laboratory-service';
+import { subscribeRooms, toRoomLocation, type RoomLocation } from '@/features/academic/services/catalog-service';
 import { TAB_BAR_SPACE } from '@/features/praktikan/ui/praktikan-ui';
 import { useLabRealtimeActivities } from '@/hooks/use-lab-realtime-activities';
 import { useUserLocationTracking } from '@/hooks/use-user-location-tracking';
-import type {
-  LabActivityItem,
-  LabActivitySessionStatus,
-} from '@/services/lab-activities-service';
 import { openAppLocationSettings } from '@/services/location-service';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 
+import { FigmaIcon } from '@/components/common/FigmaIcon';
+import LabDetailCard from '@/features/maps/lab-detail-card';
 import MapsUnavailable from '@/features/maps/maps-unavailable';
+import HistoryHeader, { useArtHeaderHeight } from '@/features/praktikan/components/history-header';
+import { BORDER_COLOR, PAGE_BG } from '@/constants/colors';
+import { isAslabRole } from '@/types/user';
 
 const INITIAL_REGION: Region = {
   latitude: -7.0486375,
@@ -61,10 +54,12 @@ const USER_FOCUS_DELTA = 0.0025;
 const FAB_BOTTOM = TAB_BAR_SPACE - 12;
 
 const FIT_EDGE_PADDING = {
-  top: 96,
+  // Ruang judul dan status GPS yang melayang di atas peta.
+  top: 130,
   right: 56,
   // Ruang navbar melayang di bawah peta.
-  bottom: 96 + TAB_BAR_SPACE,
+  // + strip pilihan lab di atas navbar.
+  bottom: 150 + TAB_BAR_SPACE,
   left: 56,
 };
 
@@ -85,7 +80,7 @@ function isValidRadius(radius: unknown): radius is number {
   return typeof radius === 'number' && Number.isFinite(radius) && radius > 0;
 }
 
-function isValidLabLocation(lab: LaboratoryLocation): boolean {
+function isValidLabLocation(lab: RoomLocation): boolean {
   return (
     isValidCoordinate(lab.latitude, lab.longitude) && isValidRadius(lab.radius)
   );
@@ -101,9 +96,9 @@ function LabChipStrip({
   onSelect,
   elevated = false,
 }: {
-  laboratories: LaboratoryLocation[];
-  selectedLabId: LaboratoryId | null;
-  onSelect: (lab: LaboratoryLocation) => void;
+  laboratories: RoomLocation[];
+  selectedLabId: string | null;
+  onSelect: (lab: RoomLocation) => void;
   elevated?: boolean;
 }) {
   return (
@@ -142,282 +137,6 @@ function LabChipStrip({
   );
 }
 
-function CloseIcon() {
-  return (
-    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M6 6L18 18M18 6L6 18"
-        stroke="#444444"
-        strokeWidth={2.2}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
-/** Ikon roda gigi untuk tombol "Atur Lokasi". */
-function SettingsIcon() {
-  return (
-    <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
-      <SvgCircle cx={12} cy={12} r={3} stroke="#111014" strokeWidth={1.8} />
-      <Path
-        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
-        stroke="#111014"
-        strokeWidth={1.8}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-/** Ikon pin lokasi merah untuk tombol "Pusatkan". */
-function PinIcon() {
-  return (
-    <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M12 21C12 21 19 14.9 19 9.5C19 5.4 15.9 2.5 12 2.5C8.1 2.5 5 5.4 5 9.5C5 14.9 12 21 12 21Z"
-        stroke="#E00000"
-        strokeWidth={1.9}
-        strokeLinejoin="round"
-      />
-      <SvgCircle cx={12} cy={9.5} r={2.6} stroke="#E00000" strokeWidth={1.9} />
-    </Svg>
-  );
-}
-
-function MyLocationIcon({ color = '#0284C7' }: { color?: string }) {
-  return (
-    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-      <SvgCircle
-        cx={12}
-        cy={12}
-        r={7}
-        stroke={color}
-        strokeWidth={2}
-      />
-      <SvgCircle cx={12} cy={12} r={2.5} fill={color} />
-      <Path
-        d="M12 2V5M12 19V22M2 12H5M19 12H22"
-        stroke={color}
-        strokeWidth={2}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
-function ActivityStatusBadge({
-  status,
-}: {
-  status: LabActivitySessionStatus;
-}) {
-  if (status === 'jadwal_rutin') {
-    return (
-      <View style={styles.routineBadge}>
-        <Text style={styles.routineBadgeText}>TERJADWAL</Text>
-      </View>
-    );
-  }
-
-  return <StatusBadge status={status} />;
-}
-
-function LabActivityBox({
-  sectionTitle,
-  item,
-  emptyMessage,
-  extraCount = 0,
-  isOngoing = false,
-}: {
-  sectionTitle: string;
-  item: LabActivityItem | null;
-  emptyMessage: string;
-  extraCount?: number;
-  isOngoing?: boolean;
-}) {
-  return (
-    <View style={styles.activityGroup}>
-      <View style={styles.activityGroupHeader}>
-        <Text style={styles.activityGroupTitle}>{sectionTitle}</Text>
-        {extraCount > 0 ? (
-          <Text style={styles.activityExtraCount}>+{extraCount} lainnya</Text>
-        ) : null}
-      </View>
-
-      {item ? (
-        <View
-          style={[
-            styles.activityItemCard,
-            isOngoing && styles.activityItemCardOngoing,
-          ]}
-        >
-          <View style={styles.activityItemHeader}>
-            <Text style={styles.activityPracticumName}>
-              {item.practicumName}
-            </Text>
-            <ActivityStatusBadge status={item.status} />
-          </View>
-
-          <View style={styles.activityMetaList}>
-            <View style={styles.activityMetaRow}>
-              <Text style={styles.activityMetaLabel}>Kelas</Text>
-              <Text style={styles.activityMetaValue}>{item.className}</Text>
-            </View>
-
-            <View style={styles.activityMetaRow}>
-              <Text style={styles.activityMetaLabel}>Waktu</Text>
-              <Text style={styles.activityMetaValue}>{item.scheduleTime}</Text>
-            </View>
-          </View>
-        </View>
-      ) : (
-        <View style={styles.activityEmptyCard}>
-          <Text style={styles.activityEmptyText}>{emptyMessage}</Text>
-        </View>
-      )}
-    </View>
-  );
-}
-
-function LabDetailCard({
-  lab,
-  onClose,
-  ongoingActivity,
-  nextActivity,
-  ongoingCount,
-  upcomingCount,
-  activitiesLoading,
-  activitiesError,
-  onRetryActivities,
-}: {
-  lab: LaboratoryLocation;
-  onClose: () => void;
-  ongoingActivity: LabActivityItem | null;
-  nextActivity: LabActivityItem | null;
-  ongoingCount: number;
-  upcomingCount: number;
-  activitiesLoading: boolean;
-  activitiesError: string | null;
-  onRetryActivities: () => void;
-}) {
-  const { height: windowHeight } = useWindowDimensions();
-  const cardMaxHeight = Math.max(
-    260,
-    Math.min(440, Math.round(windowHeight * 0.54)),
-  );
-
-  return (
-    <View style={[styles.detailCard, { maxHeight: cardMaxHeight }]}>
-      <View style={styles.detailHandle} />
-
-      {/* HEADER PANEL TETAP DI ATAS AGAR TOMBOL TUTUP TIDAK PERNAH TERTUTUP SCROLL */}
-      <View style={styles.detailHeader}>
-        <View style={styles.detailTitleGroup}>
-          <Text style={styles.detailEyebrow}>DETAIL LABORATORIUM</Text>
-          <Text style={styles.detailName}>{lab.name}</Text>
-        </View>
-
-        <Pressable
-          accessibilityLabel="Tutup detail laboratorium"
-          accessibilityRole="button"
-          hitSlop={8}
-          onPress={onClose}
-          style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
-        >
-          <CloseIcon />
-        </Pressable>
-      </View>
-
-      <ScrollView
-        style={styles.detailScroll}
-        contentContainerStyle={styles.detailScrollContent}
-        showsVerticalScrollIndicator
-        nestedScrollEnabled
-      >
-        <View style={styles.metricBox}>
-          <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>LATITUDE</Text>
-            <Text style={styles.metricValue}>{lab.latitude.toFixed(6)}</Text>
-          </View>
-
-          <View style={styles.metricDivider} />
-
-          <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>LONGITUDE</Text>
-            <Text style={styles.metricValue}>{lab.longitude.toFixed(6)}</Text>
-          </View>
-
-          <View style={styles.metricDivider} />
-
-          <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>RADIUS PRESENSI</Text>
-            <Text style={styles.metricValue}>{lab.radius} meter</Text>
-          </View>
-        </View>
-
-        <View style={styles.activitiesContainer}>
-          <Text style={styles.activitiesSectionHeading}>
-            Aktivitas Praktikum
-          </Text>
-
-          {activitiesLoading ? (
-            <View style={styles.activitiesLoadingBox}>
-              <View style={styles.activitiesLoadingHeader}>
-                <ActivityIndicator size="small" color="#000000" />
-                <Text style={styles.activitiesStateText}>
-                  Memuat aktivitas praktikum...
-                </Text>
-              </View>
-              <View style={styles.activitySkeletonRow}>
-                <View style={styles.activitySkeletonLineWide} />
-                <View style={styles.activitySkeletonLineShort} />
-              </View>
-            </View>
-          ) : activitiesError ? (
-            <View style={styles.activitiesErrorBox}>
-              <View style={styles.activitiesErrorTextGroup}>
-                <Text style={styles.activitiesErrorTitle}>
-                  Gagal Memuat Aktivitas
-                </Text>
-                <Text style={styles.activitiesErrorText}>
-                  {activitiesError}
-                </Text>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                onPress={onRetryActivities}
-                style={({ pressed }) => [
-                  styles.activitiesRetryButton,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.activitiesRetryText}>Coba Lagi</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <View style={styles.activitiesListGap}>
-              <LabActivityBox
-                sectionTitle="Sedang Berlangsung"
-                item={ongoingActivity}
-                emptyMessage="Tidak ada praktikum yang sedang berlangsung saat ini."
-                extraCount={Math.max(0, ongoingCount - 1)}
-                isOngoing
-              />
-
-              <LabActivityBox
-                sectionTitle="Praktikum Berikutnya"
-                item={nextActivity}
-                emptyMessage="Belum ada jadwal praktikum berikutnya di laboratorium ini."
-                extraCount={Math.max(0, upcomingCount - 1)}
-              />
-            </View>
-          )}
-        </View>
-      </ScrollView>
-    </View>
-  );
-}
 
 /**
  * Google Maps di Android butuh API key yang ditanam saat build. Tanpa key, MapView
@@ -432,12 +151,12 @@ function isGoogleMapsUnavailable(): boolean {
 }
 
 export default function MapsScreen() {
+  if (Platform.OS === 'web') {
+    return <MapsUnavailable message="Peta laboratorium hanya dapat diakses melalui aplikasi SiPrak di Android atau iOS" />;
+  }
   if (isGoogleMapsUnavailable()) {
     return (
-      <MapsUnavailable
-        title="Peta Belum Dapat Dimuat"
-        message="Aplikasi ini belum dikonfigurasi dengan API key Google Maps, jadi peta laboratorium belum bisa ditampilkan."
-      />
+      <MapsUnavailable message="Peta laboratorium belum dapat dimuat karena aplikasi belum dikonfigurasi dengan API key Google Maps" />
     );
   }
 
@@ -445,6 +164,7 @@ export default function MapsScreen() {
 }
 
 function LabMap() {
+  const headerHeight = useArtHeaderHeight();
   const {
     user,
     role,
@@ -453,17 +173,21 @@ function LabMap() {
   } = useAuth();
 
   const mapRef = useRef<MapView | null>(null);
+  const insets = useSafeAreaInsets();
   // Tinggi kartu detail lab, supaya tombol bulat di kanan bawah tetap di atasnya.
   const [detailHeight, setDetailHeight] = useState(0);
+  // Tinggi strip pilihan lab di bawah; kartu detail & tombol bulat ditaruh di atasnya.
+  const [chipStripHeight, setChipStripHeight] = useState(0);
+  const aboveChipsBottom = FAB_BOTTOM + (chipStripHeight > 0 ? chipStripHeight + 10 : 0);
   const [mapSize, setMapSize] = useState({ width: 0, height: 0 });
   const hasAutoFittedRef = useRef(false);
 
-  const [laboratories, setLaboratories] = useState<LaboratoryLocation[]>([]);
+  const [laboratories, setLaboratories] = useState<RoomLocation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
-  const [selectedLabId, setSelectedLabId] = useState<LaboratoryId | null>(null);
+  const [selectedLabId, setSelectedLabId] = useState<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [mapLayoutReady, setMapLayoutReady] = useState(false);
   const [locationFeedback, setLocationFeedback] = useState<string | null>(null);
@@ -514,6 +238,16 @@ function LabMap() {
     [validLaboratories, selectedLabId],
   );
 
+  useEffect(() => {
+    if (
+      !loading &&
+      selectedLabId !== null &&
+      !validLaboratories.some((lab) => lab.id === selectedLabId)
+    ) {
+      setSelectedLabId(null);
+    }
+  }, [loading, selectedLabId, validLaboratories]);
+
   const {
     ongoingActivity,
     nextActivity,
@@ -522,7 +256,7 @@ function LabMap() {
     loading: activitiesLoading,
     error: activitiesError,
     retry: retryActivities,
-  } = useLabRealtimeActivities(selectedLab?.id ?? null);
+  } = useLabRealtimeActivities(selectedLab?.id ?? null, selectedLab?.name);
 
   const handleRetry = useCallback(() => {
     setError(null);
@@ -544,18 +278,15 @@ function LabMap() {
     }
 
     let active = true;
-    let seeding = role === 'asisten';
     setLoading(true);
     setError(null);
 
-    const unsubscribe = subscribeLaboratories(
+    const unsubscribe = subscribeRooms(
       (data) => {
         if (!active) return;
-        setLaboratories(data);
+        setLaboratories(data.map(toRoomLocation));
         setError(null);
-        if (!seeding || data.length > 0) {
-          setLoading(false);
-        }
+        setLoading(false);
       },
       (firebaseError) => {
         if (!active) return;
@@ -564,25 +295,6 @@ function LabMap() {
       },
     );
 
-    if (role === 'asisten') {
-      ensureDefaultLaboratories()
-        .then(() => {
-          if (!active) return;
-          seeding = false;
-          setLoading(false);
-        })
-        .catch((seedError: unknown) => {
-          if (!active) return;
-          seeding = false;
-          setLoading(false);
-          setError(
-            seedError instanceof Error
-              ? seedError.message
-              : 'Gagal menginisialisasi data laboratorium.',
-          );
-        });
-    }
-
     return () => {
       active = false;
       unsubscribe();
@@ -590,7 +302,7 @@ function LabMap() {
   }, [authLoading, authStatus, user, role, retryNonce]);
 
   const centerMapOnLaboratories = useCallback(
-    (labs: LaboratoryLocation[], animated: boolean) => {
+    (labs: RoomLocation[], animated: boolean) => {
       if (Platform.OS === 'web' || !mapRef.current || labs.length === 0) {
         return;
       }
@@ -649,14 +361,15 @@ function LabMap() {
     const visibleLatSpan = delta * Math.max(1, height / width);
     // Kartu belum terukur saat pertama dipilih: pakai perkiraan tingginya.
     const cardHeight = detailHeight > 0 ? detailHeight : 280;
-    const topCovered = 60; // baris chip lab
-    const bottomCovered = FAB_BOTTOM + cardHeight;
+    // Judul + chip lab + status GPS yang melayang di bagian atas peta.
+    const topCovered = insets.top + 70;
+    const bottomCovered = aboveChipsBottom + cardHeight;
     const targetY = (topCovered + Math.max(topCovered, height - bottomCovered)) / 2;
     const shiftPx = height / 2 - targetY;
     return (shiftPx / height) * visibleLatSpan;
   }
 
-  function handleSelectLab(lab: LaboratoryLocation) {
+  function handleSelectLab(lab: RoomLocation) {
     setSelectedLabId(lab.id);
 
     if (Platform.OS !== 'web' && mapRef.current && mapReady) {
@@ -770,7 +483,7 @@ function LabMap() {
 
   const selectedLabDetailCard = selectedLab ? (
     <View
-      style={styles.floatingDetailContainer}
+      style={[styles.floatingDetailContainer, { bottom: aboveChipsBottom }]}
       pointerEvents="box-none"
       onLayout={(event) => setDetailHeight(event.nativeEvent.layout.height)}
     >
@@ -794,20 +507,40 @@ function LabMap() {
       pointerEvents="box-none"
       style={[
         styles.fabColumn,
-        { bottom: FAB_BOTTOM + (selectedLab ? detailHeight + 10 : 0) },
+        { bottom: aboveChipsBottom + (selectedLab ? detailHeight + 10 : 0) },
       ]}
     >
-      {/* Asisten mengatur koordinat & radius 4 titik lokasi (FR-10, FR-11) dari peta. */}
-      {role === 'asisten' ? (
+      {/* Hanya Aslab yang dapat mengatur koordinat & radius lokasi lab dari peta. */}
+      {isAslabRole(role) ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Atur lokasi laboratorium"
-          onPress={() => router.push('/assistant/laboratories' as Href)}
+          onPress={() =>
+            // Selalu membuka tab Ruangan di Manajemen (penanda waktu memaksa tab berganti).
+            router.navigate({ pathname: '/aslab/classes', params: { tab: 'ruangan', at: String(Date.now()) } } as Href)
+          }
           style={({ pressed }) => [styles.fab, pressed && styles.pressed]}
         >
-          <SettingsIcon />
+          <FigmaIcon name="settingsBold" size={22} color="#8E8E93" />
         </Pressable>
       ) : null}
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Arahkan peta ke lokasi saya"
+        onPress={handleFocusUserLocation}
+        style={({ pressed }) => [
+          styles.fab,
+          (!userLocation || !isLocationServiceEnabled) && styles.fabMuted,
+          pressed && styles.pressed,
+        ]}
+      >
+        <FigmaIcon
+          name="gpsBold"
+          size={22}
+          color={userLocation && isLocationServiceEnabled ? '#65D0F4' : '#8E8E93'}
+        />
+      </Pressable>
 
       <Pressable
         accessibilityRole="button"
@@ -816,118 +549,14 @@ function LabMap() {
         disabled={validLaboratories.length === 0 && !mapReady}
         style={({ pressed }) => [styles.fab, pressed && styles.pressed]}
       >
-        <PinIcon />
+        <FigmaIcon name="locationBold" size={24} color="#FF383C" />
       </Pressable>
     </View>
   );
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={styles.root}>
       <StatusBar barStyle="dark-content" />
-
-      {/* HEADER (sama dengan tab lain: judul besar, tanpa tombol kembali) */}
-      <View style={styles.header}>
-        <View style={styles.headerTitleGroup}>
-          <Text style={styles.title}>Peta Laboratorium</Text>
-        </View>
-      </View>
-
-      {/* BANNER ERROR PARSIAL */}
-      {error && validLaboratories.length > 0 ? (
-        <View style={styles.inlineErrorBanner}>
-          <Text style={styles.inlineErrorText}>{error}</Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={handleRetry}
-            style={({ pressed }) => [
-              styles.inlineRetryButton,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.inlineRetryText}>Coba Lagi</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {/* BANNER STATUS IZIN & GPS PENGGUNA (NON-BLOCKING) */}
-      {locationPermissionStatus === 'denied' ? (
-        <View style={styles.locationWarningBannerStacked}>
-          <Text style={styles.locationWarningText}>
-            {locationError ??
-              (canAskPermissionAgain
-                ? 'Izin akses lokasi ditolak. Izinkan akses lokasi agar posisi Anda dapat ditampilkan di peta.'
-                : 'Izin akses lokasi ditolak permanen. Buka Pengaturan perangkat untuk mengaktifkan izin lokasi.')}
-            {!isLocationServiceEnabled
-              ? ' Pastikan juga layanan GPS perangkat aktif.'
-              : ''}
-          </Text>
-          <View style={styles.locationBannerActions}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={retryLocation}
-              style={({ pressed }) => [
-                styles.locationWarningButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.locationWarningButtonText}>
-                Izinkan / Coba Lagi
-              </Text>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void handleOpenLocationSettings()}
-              style={({ pressed }) => [
-                styles.locationSecondaryButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.locationSecondaryButtonText}>
-                Buka Pengaturan
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : locationPermissionStatus === 'granted' &&
-        !isLocationServiceEnabled ? (
-        <View style={styles.locationWarningBanner}>
-          <Text
-            style={[styles.locationWarningText, styles.locationWarningTextInline]}
-          >
-            {locationError ??
-              'Layanan lokasi (GPS) perangkat tidak aktif. Aktifkan GPS di perangkat Anda lalu tekan Muat Ulang.'}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={retryLocation}
-            style={({ pressed }) => [
-              styles.locationWarningButton,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.locationWarningButtonText}>Muat Ulang</Text>
-          </Pressable>
-        </View>
-      ) : locationError ? (
-        <View style={styles.locationWarningBanner}>
-          <Text
-            style={[styles.locationWarningText, styles.locationWarningTextInline]}
-          >
-            {locationError}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={retryLocation}
-            style={({ pressed }) => [
-              styles.locationWarningButton,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.locationWarningButtonText}>Muat Ulang</Text>
-          </Pressable>
-        </View>
-      ) : null}
 
       {/* AREA PETA */}
       <View style={styles.mapContainer}>
@@ -1048,7 +677,7 @@ function LabMap() {
           <>
             <MapView
               ref={mapRef}
-              style={styles.map}
+              style={StyleSheet.absoluteFill}
               initialRegion={INITIAL_REGION}
               showsUserLocation={false}
               showsMyLocationButton={false}
@@ -1073,7 +702,7 @@ function LabMap() {
 
                 return (
                   <Circle
-                    key={`circle-${lab.id}`}
+                    key={`circle-${lab.id}-${lab.latitude}-${lab.longitude}-${lab.radius}`}
                     center={coordinate}
                     radius={lab.radius}
                     strokeWidth={isSelected ? 2 : 1.5}
@@ -1167,123 +796,6 @@ function LabMap() {
               ) : null}
             </MapView>
 
-            {/* BARISAN CHIP CEPAT DI BAGIAN ATAS PETA */}
-            {validLaboratories.length > 0 ? (
-              <View style={styles.topChipsOverlay} pointerEvents="box-none">
-                <LabChipStrip
-                  laboratories={validLaboratories}
-                  selectedLabId={selectedLabId}
-                  onSelect={handleSelectLab}
-                  elevated
-                />
-              </View>
-            ) : null}
-
-            {/* STATUS GPS & TOMBOL AKSI "LOKASI SAYA" (FR-14) */}
-            <View
-              style={[
-                styles.mapActionsOverlay,
-                validLaboratories.length === 0 &&
-                  styles.mapActionsOverlayNoChips,
-              ]}
-              pointerEvents="box-none"
-            >
-              {locationPermissionStatus === 'denied' ? (
-                <View
-                  style={[
-                    styles.gpsStatusPill,
-                    styles.gpsWarningPill,
-                    styles.floatingChipShadow,
-                  ]}
-                >
-                  <View style={styles.gpsOffDot} />
-                  <Text numberOfLines={1} style={styles.gpsStatusText}>
-                    Izin lokasi ditolak
-                  </Text>
-                </View>
-              ) : !isLocationServiceEnabled ? (
-                <View
-                  style={[
-                    styles.gpsStatusPill,
-                    styles.gpsWarningPill,
-                    styles.floatingChipShadow,
-                  ]}
-                >
-                  <View style={styles.gpsOffDot} />
-                  <Text numberOfLines={1} style={styles.gpsStatusText}>
-                    GPS nonaktif
-                  </Text>
-                </View>
-              ) : locationPermissionStatus === 'granted' &&
-                isSearchingLocation &&
-                !userLocation ? (
-                <View style={[styles.gpsStatusPill, styles.floatingChipShadow]}>
-                  <ActivityIndicator size="small" color="#0284C7" />
-                  <Text numberOfLines={1} style={styles.gpsStatusText}>
-                    Mencari lokasi Anda...
-                  </Text>
-                </View>
-              ) : userLocation ? (
-                <View style={[styles.gpsStatusPill, styles.floatingChipShadow]}>
-                  <View style={styles.gpsLiveDot} />
-                  <Text numberOfLines={1} style={styles.gpsStatusText}>
-                    {userLocation.accuracy !== null
-                      ? `GPS ±${Math.round(userLocation.accuracy)} m`
-                      : 'GPS aktif'}
-                  </Text>
-                </View>
-              ) : (
-                <View />
-              )}
-
-              <Pressable
-                accessibilityLabel="Arahkan peta ke lokasi saya"
-                accessibilityRole="button"
-                onPress={handleFocusUserLocation}
-                style={({ pressed }) => [
-                  styles.myLocationButton,
-                  styles.floatingChipShadow,
-                  (!userLocation || !isLocationServiceEnabled) &&
-                    styles.myLocationButtonMuted,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <MyLocationIcon
-                  color={
-                    userLocation && isLocationServiceEnabled
-                      ? '#0284C7'
-                      : '#555555'
-                  }
-                />
-                <Text
-                  style={[
-                    styles.myLocationButtonText,
-                    (!userLocation || !isLocationServiceEnabled) &&
-                      styles.myLocationButtonTextMuted,
-                  ]}
-                >
-                  Lokasi Saya
-                </Text>
-              </Pressable>
-            </View>
-
-            {/* FEEDBACK RINGAN SAAT TOMBOL LOKASI SAYA DITEKAN */}
-            {locationFeedback ? (
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.locationFeedbackToast,
-                  validLaboratories.length === 0 &&
-                    styles.locationFeedbackToastNoChips,
-                  styles.floatingChipShadow,
-                ]}
-              >
-                <Text style={styles.locationFeedbackToastText}>
-                  {locationFeedback}
-                </Text>
-              </View>
-            ) : null}
-
             {/* OVERLAY LOADING */}
             {showInitialLoading ? (
               <View style={styles.overlayCenter}>
@@ -1341,45 +853,161 @@ function LabMap() {
             ) : null}
 
             {/* FLOATING DETAIL CARD / BOTTOM SHEET DI BAGIAN BAWAH PETA */}
+            {/* STRIP PILIHAN LAB: tepat di atas navbar melayang */}
+            {validLaboratories.length > 0 ? (
+              <View
+                pointerEvents="box-none"
+                style={styles.bottomChipsOverlay}
+                onLayout={(event) => setChipStripHeight(event.nativeEvent.layout.height)}
+              >
+                <LabChipStrip
+                  laboratories={validLaboratories}
+                  selectedLabId={selectedLabId}
+                  onSelect={handleSelectLab}
+                  elevated
+                />
+              </View>
+            ) : null}
+
             {mapFabs}
             {selectedLabDetailCard}
           </>
         )}
       </View>
-    </SafeAreaView>
+
+      {/* HEADER (desain Figma "PETA LABORATORIUM"): biru dengan pola HEXAGONS */}
+      {Platform.OS !== 'web' ? (
+        <View style={styles.headerOverlay}>
+          <HistoryHeader title="Peta Laboratorium" art="hexagons" />
+        </View>
+      ) : null}
+
+      {/* PERINGATAN DI BAWAH HEADER (galat data, izin lokasi, GPS) */}
+      {Platform.OS !== 'web' ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.topOverlay, { paddingTop: headerHeight + 10 }]}
+        >
+          {/* BANNER ERROR PARSIAL */}
+          {error && validLaboratories.length > 0 ? (
+            <View style={styles.inlineErrorBanner}>
+              <Text style={styles.inlineErrorText}>{error}</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleRetry}
+                style={({ pressed }) => [
+                  styles.inlineRetryButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.inlineRetryText}>Coba Lagi</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {/* BANNER STATUS IZIN & GPS PENGGUNA (NON-BLOCKING) */}
+          {locationPermissionStatus === 'denied' ? (
+            <View style={styles.locationWarningBannerStacked}>
+              <Text style={styles.locationWarningText}>
+                {locationError ??
+                  (canAskPermissionAgain
+                    ? 'Izin akses lokasi ditolak. Izinkan akses lokasi agar posisi Anda dapat ditampilkan di peta.'
+                    : 'Izin akses lokasi ditolak permanen. Buka Pengaturan perangkat untuk mengaktifkan izin lokasi.')}
+                {!isLocationServiceEnabled
+                  ? ' Pastikan juga layanan GPS perangkat aktif.'
+                  : ''}
+              </Text>
+              <View style={styles.locationBannerActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={retryLocation}
+                  style={({ pressed }) => [
+                    styles.locationWarningButton,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.locationWarningButtonText}>
+                    Izinkan / Coba Lagi
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void handleOpenLocationSettings()}
+                  style={({ pressed }) => [
+                    styles.locationSecondaryButton,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.locationSecondaryButtonText}>
+                    Buka Pengaturan
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : locationPermissionStatus === 'granted' &&
+            !isLocationServiceEnabled ? (
+            <View style={styles.locationWarningBanner}>
+              <Text
+                style={[styles.locationWarningText, styles.locationWarningTextInline]}
+              >
+                {locationError ??
+                  'Layanan lokasi (GPS) perangkat tidak aktif. Aktifkan GPS di perangkat Anda lalu tekan Muat Ulang.'}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={retryLocation}
+                style={({ pressed }) => [
+                  styles.locationWarningButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.locationWarningButtonText}>Muat Ulang</Text>
+              </Pressable>
+            </View>
+          ) : locationError ? (
+            <View style={styles.locationWarningBanner}>
+              <Text
+                style={[styles.locationWarningText, styles.locationWarningTextInline]}
+              >
+                {locationError}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={retryLocation}
+                style={({ pressed }) => [
+                  styles.locationWarningButton,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.locationWarningButtonText}>Muat Ulang</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {/* FEEDBACK RINGAN SAAT TOMBOL LOKASI SAYA DITEKAN */}
+        {locationFeedback ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.locationFeedbackToast,
+              validLaboratories.length === 0 &&
+                styles.locationFeedbackToastNoChips,
+              styles.floatingChipShadow,
+            ]}
+          >
+            <Text style={styles.locationFeedbackToastText}>
+              {locationFeedback}
+            </Text>
+          </View>
+        ) : null}
+        </View>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    backgroundColor: '#FFFFFF',
-    flex: 1,
-  },
-  header: {
-    alignItems: 'flex-end',
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    gap: 12,
-    paddingBottom: 14,
-    paddingHorizontal: 20,
-    paddingTop: 16,
-  },
-  headerTitleGroup: {
-    flex: 1,
-    gap: 4,
-  },
-  title: {
-    fontFamily: FONT.extrabold,
-    color: '#111014',
-    fontSize: 28,
-    letterSpacing: -0.5,
-  },
-  subtitle: {
-    fontFamily: FONT.regular,
-    color: '#5F5F66',
-    fontSize: 14,
-    lineHeight: 20,
-  },
   fabColumn: {
     gap: 10,
     position: 'absolute',
@@ -1389,23 +1017,23 @@ const styles = StyleSheet.create({
   fab: {
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderColor: '#8E8E93',
-    borderRadius: 26,
+    borderColor: BORDER_COLOR,
+    borderRadius: 24.5,
     borderWidth: 1,
     elevation: 6,
-    height: 52,
+    height: 49,
     justifyContent: 'center',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.16,
     shadowRadius: 8,
-    width: 52,
+    width: 49,
   },
   inlineErrorBanner: {
     alignItems: 'center',
     backgroundColor: '#FEE2E2',
-    borderBottomColor: '#FCA5A5',
-    borderBottomWidth: 1,
+    borderRadius: 14,
+    marginHorizontal: 16,
     flexDirection: 'row',
     gap: 10,
     paddingHorizontal: 16,
@@ -1432,8 +1060,8 @@ const styles = StyleSheet.create({
   locationWarningBanner: {
     alignItems: 'center',
     backgroundColor: '#FEF3C7',
-    borderBottomColor: '#FCD34D',
-    borderBottomWidth: 1,
+    borderRadius: 14,
+    marginHorizontal: 16,
     flexDirection: 'row',
     gap: 10,
     paddingHorizontal: 16,
@@ -1441,8 +1069,8 @@ const styles = StyleSheet.create({
   },
   locationWarningBannerStacked: {
     backgroundColor: '#FEF3C7',
-    borderBottomColor: '#FCD34D',
-    borderBottomWidth: 1,
+    borderRadius: 14,
+    marginHorizontal: 16,
     gap: 8,
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -1486,8 +1114,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   mapContainer: {
-    flex: 1,
-    position: 'relative',
+    bottom: 0,
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
   },
   map: {
     height: '100%',
@@ -1495,24 +1126,17 @@ const styles = StyleSheet.create({
   },
 
   // CHIP CEPAT DI ATAS PETA
-  topChipsOverlay: {
-    left: 0,
-    position: 'absolute',
-    right: 0,
-    top: 12,
-    zIndex: 3,
-  },
   topChipList: {
     gap: 8,
     paddingHorizontal: 16,
   },
   labChip: {
     backgroundColor: '#FFFFFF',
-    borderColor: '#DCDCE0',
+    borderColor: '#F47321',
     borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
   },
   floatingChipShadow: {
     elevation: 3,
@@ -1526,283 +1150,31 @@ const styles = StyleSheet.create({
     borderColor: '#F47321',
   },
   labChipText: {
-    fontFamily: FONT.bold,
-    color: '#111111',
-    fontSize: 12,
+    fontFamily: FONT.semibold,
+    color: '#F47321',
+    fontSize: 12.5,
+    letterSpacing: -0.2,
   },
   labChipTextSelected: {
     color: '#FFFFFF',
   },
 
   // FLOATING BOTTOM DETAIL CARD
-  floatingDetailContainer: {
-    // Di atas navbar melayang (TAB_BAR_SPACE dikurangi sedikit napas).
-    bottom: TAB_BAR_SPACE - 12,
-    left: 14,
+  bottomChipsOverlay: {
+    bottom: FAB_BOTTOM,
+    left: 0,
     position: 'absolute',
-    right: 14,
+    right: 0,
     zIndex: 4,
   },
-  detailCard: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E5E5E5',
-    borderRadius: 22,
-    borderWidth: 1,
-    elevation: 8,
-    gap: 10,
-    paddingBottom: 14,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.14,
-    shadowRadius: 10,
+  floatingDetailContainer: {
+    // Di atas navbar melayang (TAB_BAR_SPACE dikurangi sedikit napas); lebar 350 seperti desain.
+    bottom: TAB_BAR_SPACE - 12,
+    left: 26,
+    position: 'absolute',
+    right: 26,
+    zIndex: 4,
   },
-  detailHandle: {
-    alignSelf: 'center',
-    backgroundColor: '#DDDDDD',
-    borderRadius: 3,
-    height: 4,
-    width: 38,
-  },
-  detailHeader: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: 10,
-    justifyContent: 'space-between',
-  },
-  detailScroll: {
-    flexShrink: 1,
-  },
-  detailScrollContent: {
-    gap: 12,
-    paddingBottom: 2,
-  },
-  detailTitleGroup: {
-    flex: 1,
-    gap: 3,
-  },
-  detailEyebrow: {
-    fontFamily: FONT.bold,
-    color: '#777777',
-    fontSize: 10,
-    letterSpacing: 1,
-  },
-  detailName: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    fontSize: 18,
-    lineHeight: 24,
-  },
-  closeButton: {
-    alignItems: 'center',
-    backgroundColor: '#F1F1F3',
-    borderRadius: 18,
-    height: 34,
-    justifyContent: 'center',
-    width: 34,
-  },
-  metricBox: {
-    backgroundColor: '#F1F1F3',
-    borderRadius: 12,
-    flexDirection: 'row',
-    padding: 12,
-  },
-  metricItem: {
-    flex: 1,
-    gap: 4,
-  },
-  metricDivider: {
-    backgroundColor: '#DCDCE0',
-    marginHorizontal: 8,
-    width: 1,
-  },
-  metricLabel: {
-    fontFamily: FONT.extrabold,
-    color: '#777777',
-    fontSize: 10,
-    letterSpacing: 0.4,
-  },
-  metricValue: {
-    fontFamily: FONT.bold,
-    color: '#000000',
-    fontSize: 12,
-  },
-  activitiesContainer: {
-    gap: 8,
-  },
-  activitiesSectionHeading: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    fontSize: 13,
-  },
-  activitiesListGap: {
-    gap: 10,
-  },
-  activitiesLoadingBox: {
-    backgroundColor: '#F8F8FA',
-    borderColor: '#E5E5EA',
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 10,
-    padding: 12,
-  },
-  activitiesLoadingHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 8,
-  },
-  activitySkeletonRow: {
-    gap: 6,
-  },
-  activitySkeletonLineWide: {
-    backgroundColor: '#E5E5EA',
-    borderRadius: 6,
-    height: 11,
-    width: '78%',
-  },
-  activitySkeletonLineShort: {
-    backgroundColor: '#ECECF0',
-    borderRadius: 6,
-    height: 10,
-    width: '48%',
-  },
-  activitiesStateText: {
-    fontFamily: FONT.semibold,
-    color: '#555555',
-    flex: 1,
-    fontSize: 12,
-  },
-  activitiesErrorBox: {
-    alignItems: 'center',
-    backgroundColor: '#FEE2E2',
-    borderColor: '#FCA5A5',
-    borderRadius: 12,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 10,
-    padding: 12,
-  },
-  activitiesErrorTextGroup: {
-    flex: 1,
-    gap: 2,
-  },
-  activitiesErrorTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#991B1B',
-    fontSize: 12,
-  },
-  activitiesErrorText: {
-    fontFamily: FONT.regular,
-    color: '#991B1B',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  activitiesRetryButton: {
-    backgroundColor: '#991B1B',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  activitiesRetryText: {
-    fontFamily: FONT.bold,
-    color: '#FFFFFF',
-    fontSize: 11,
-  },
-  activityGroup: {
-    gap: 5,
-  },
-  activityGroupHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  activityGroupTitle: {
-    fontFamily: FONT.extrabold,
-    color: '#444444',
-    fontSize: 11,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-  },
-  activityExtraCount: {
-    fontFamily: FONT.semibold,
-    color: '#666666',
-    fontSize: 11,
-  },
-  activityItemCard: {
-    backgroundColor: '#F8F8FA',
-    borderColor: '#E5E5EA',
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 8,
-    padding: 11,
-  },
-  activityItemCardOngoing: {
-    backgroundColor: '#F0FDF4',
-    borderColor: '#BBF7D0',
-  },
-  activityItemHeader: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'space-between',
-  },
-  activityPracticumName: {
-    fontFamily: FONT.extrabold,
-    color: '#000000',
-    flex: 1,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  activityMetaList: {
-    gap: 4,
-  },
-  activityMetaRow: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'space-between',
-  },
-  activityMetaLabel: {
-    fontFamily: FONT.semibold,
-    color: '#666666',
-    fontSize: 12,
-  },
-  activityMetaValue: {
-    fontFamily: FONT.bold,
-    color: '#111111',
-    flex: 1,
-    fontSize: 12,
-    textAlign: 'right',
-  },
-  activityEmptyCard: {
-    backgroundColor: '#F8F8FA',
-    borderColor: '#E5E5EA',
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  activityEmptyText: {
-    fontFamily: FONT.regular,
-    color: '#666666',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  routineBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#E0F2FE',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  routineBadgeText: {
-    fontFamily: FONT.bold,
-    color: '#0369A1',
-    fontSize: 11,
-    letterSpacing: 0.3,
-  },
-
   // OVERLAY STATES
   overlayCenter: {
     alignItems: 'center',
@@ -1819,7 +1191,7 @@ const styles = StyleSheet.create({
   overlayCard: {
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderColor: '#E5E5E5',
+    borderColor: BORDER_COLOR,
     borderRadius: 18,
     borderWidth: 1,
     elevation: 4,
@@ -1911,7 +1283,7 @@ const styles = StyleSheet.create({
   },
   webLabCard: {
     backgroundColor: '#FFFFFF',
-    borderColor: '#E5E5E5',
+    borderColor: BORDER_COLOR,
     borderRadius: 14,
     borderWidth: 1,
     gap: 6,
@@ -1986,24 +1358,10 @@ const styles = StyleSheet.create({
     height: 16,
     width: 16,
   },
-  mapActionsOverlay: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'space-between',
-    left: 16,
-    position: 'absolute',
-    right: 14,
-    top: 58,
-    zIndex: 3,
-  },
-  mapActionsOverlayNoChips: {
-    top: 12,
-  },
   gpsStatusPill: {
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderColor: '#DCDCE0',
+    borderColor: BORDER_COLOR,
     borderRadius: 999,
     borderWidth: 1,
     flexDirection: 'row',
@@ -2033,39 +1391,13 @@ const styles = StyleSheet.create({
     color: '#111111',
     fontSize: 11,
   },
-  myLocationButton: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#0284C7',
-    borderRadius: 999,
-    borderWidth: 1.2,
-    flexDirection: 'row',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  myLocationButtonMuted: {
-    borderColor: '#DCDCE0',
-  },
-  myLocationButtonText: {
-    fontFamily: FONT.extrabold,
-    color: '#0369A1',
-    fontSize: 12,
-  },
-  myLocationButtonTextMuted: {
-    color: '#555555',
-  },
   locationFeedbackToast: {
     alignSelf: 'center',
     backgroundColor: 'rgba(15, 23, 42, 0.9)',
     borderRadius: 12,
-    left: 16,
+    marginHorizontal: 16,
     paddingHorizontal: 14,
     paddingVertical: 9,
-    position: 'absolute',
-    right: 16,
-    top: 102,
-    zIndex: 3,
   },
   locationFeedbackToastNoChips: {
     top: 56,
@@ -2099,6 +1431,43 @@ const styles = StyleSheet.create({
     fontFamily: FONT.semibold,
     color: '#0C4A6E',
     fontSize: 12,
+  },
+  root: {
+    backgroundColor: PAGE_BG,
+    flex: 1,
+  },
+  headerOverlay: {
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    zIndex: 7,
+  },
+  topOverlay: {
+    gap: 10,
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    zIndex: 6,
+  },
+  floatingTitle: {
+    fontFamily: FONT.extrabold,
+    color: '#FFFFFF',
+    fontSize: 28,
+    letterSpacing: -0.5,
+    flexShrink: 1,
+  },
+  headerRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+    justifyContent: 'space-between',
+    paddingLeft: 20,
+    paddingRight: 14,
+  },
+  fabMuted: {
+    borderColor: BORDER_COLOR,
   },
   pressed: {
     opacity: 0.68,

@@ -5,7 +5,7 @@
  * - menyediakan status untuk banner penjelasan,
  * - membuka halaman yang tepat ketika notifikasi diketuk.
  */
-import { router, useRootNavigationState } from 'expo-router';
+import { useRootNavigationState } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import {
   createContext,
@@ -28,6 +28,7 @@ import {
   registerForPushNotificationsAsync,
 } from '../services/push-registration';
 import type { PushRegistrationStatus } from '../types';
+import { openNotificationDestination as openDestination } from '../utils/notification-destination';
 
 // Dipanggil sekali di global scope (sesuai dokumentasi expo-notifications).
 configureNotificationHandler();
@@ -47,23 +48,6 @@ const PushNotificationContext = createContext<PushNotificationContextValue | nul
 const PERMISSION_DENIED_MESSAGE =
   'Izin notifikasi dimatikan. Kamu tidak akan diberi tahu saat sesi dibuka, jadwal berubah, atau pengajuan izin diputuskan. Aktifkan lewat Pengaturan.';
 
-function openDestination(data: Record<string, unknown> | undefined) {
-  const type = typeof data?.type === 'string' ? data.type : '';
-  const sessionId = typeof data?.sessionId === 'string' ? data.sessionId : '';
-
-  try {
-    if (type === 'session_opened' && sessionId) {
-      router.push({ pathname: '/attendance/[sessionId]', params: { sessionId } });
-    } else if (type === 'schedule_changed') {
-      router.push('/(tabs)/schedule');
-    } else if (type === 'leave_accepted' || type === 'leave_rejected') {
-      router.push('/(tabs)/leave');
-    }
-  } catch (error) {
-    console.warn('Gagal membuka halaman dari notifikasi:', error);
-  }
-}
-
 export function PushNotificationProvider({ children }: { children: ReactNode }) {
   const { user, profile, status: authStatus } = useAuth();
   const navigationState = useRootNavigationState();
@@ -72,7 +56,9 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
   const [message, setMessage] = useState<string | null>(null);
 
   const uid = user?.uid ?? null;
-  const role = profile?.role ?? null;
+  // Rules pushTokens mewajibkan role sama persis dengan dokumen users/{uid},
+  // jadi yang disimpan nilai asli dari Firestore, bukan role yang sudah dinormalkan.
+  const role = profile?.rawRole ?? profile?.role ?? null;
 
   // ========================================
   // REGISTRASI TOKEN
@@ -104,7 +90,7 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
     if (result.status === 'permission_denied') {
       setStatus('permission_denied');
       setMessage(PERMISSION_DENIED_MESSAGE);
-      return;
+      return result;
     }
 
     if (result.status === 'unsupported') {
@@ -193,7 +179,13 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
       status,
       message,
       retry: () => {
-        void register();
+        void register().then((result) => {
+          // Izin ditolak permanen: sistem tidak menampilkan dialog lagi, jadi arahkan
+          // pengguna ke pengaturan aplikasi supaya tombol "Coba Lagi" tetap berguna.
+          if (result?.status === 'permission_denied' && !result.canAskAgain) {
+            void Linking.openSettings();
+          }
+        });
       },
       openSettings: () => {
         void Linking.openSettings();

@@ -30,7 +30,7 @@ export default function RegisterScreen() {
       return 'NIM harus berupa angka (6-20 digit).';
     }
     if (password !== confirmPassword) {
-      return 'Konfirmasi password tidak sama.';
+      return 'Konfirmasi kata sandi tidak sama.';
     }
     return '';
   }
@@ -57,13 +57,15 @@ export default function RegisterScreen() {
   return (
     <AuthShell
       title="Daftar Akun"
-      subtitle="Daftar sebagai praktikan untuk mengikuti kegiatan praktikum."
+      subtitle="Silakan isi kolom-kolom di bawah ini untuk membuat akun Anda"
+      variant="large"
     >
       <AuthField
         label="Nama Lengkap"
+        required
         value={nama}
         onChangeText={setNama}
-        placeholder="Nama lengkap"
+        placeholder="Masukkan nama lengkap Anda"
         autoCapitalize="words"
         autoComplete="name"
         editable={!submitting}
@@ -71,18 +73,20 @@ export default function RegisterScreen() {
 
       <AuthField
         label="NIM"
+        required
         value={nim}
         onChangeText={setNim}
-        placeholder="Contoh: 24060123120001"
+        placeholder="Masukkan NIM Anda"
         keyboardType="number-pad"
         editable={!submitting}
       />
 
       <AuthField
         label="Email"
+        required
         value={email}
         onChangeText={setEmail}
-        placeholder="nama@email.com"
+        placeholder="Masukkan email untuk akun Anda"
         autoCapitalize="none"
         autoComplete="email"
         autoCorrect={false}
@@ -92,24 +96,26 @@ export default function RegisterScreen() {
       />
 
       <AuthField
-        label="Password"
+        label="Kata Sandi"
+        required
         value={password}
         onChangeText={setPassword}
-        placeholder="Minimal 6 karakter"
+        placeholder="Masukkan kata sandi untuk akun Anda"
         autoCapitalize="none"
         autoComplete="new-password"
-        secureTextEntry
+        password
         textContentType="newPassword"
         editable={!submitting}
       />
 
       <AuthField
-        label="Konfirmasi Password"
+        label="Konfirmasi Kata Sandi"
+        required
         value={confirmPassword}
         onChangeText={setConfirmPassword}
-        placeholder="Ulangi password"
+        placeholder="Masukkan ulang kata sandi"
         autoCapitalize="none"
-        secureTextEntry
+        password
         editable={!submitting}
         onSubmitEditing={handleRegister}
         returnKeyType="go"
@@ -117,7 +123,7 @@ export default function RegisterScreen() {
 
       <AuthError message={error} />
 
-      <AuthButton title="Daftar" onPress={handleRegister} loading={submitting} />
+      <AuthButton title="Daftar" onPress={handleRegister} loading={submitting} spaced />
 
       <AuthLink
         prompt="Sudah punya akun?"

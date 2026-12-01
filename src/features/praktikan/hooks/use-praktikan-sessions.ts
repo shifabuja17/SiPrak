@@ -1,19 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { useAuth } from '@/context/AuthContext';
+import { useAutoCloseSessions } from '@/features/academic/hooks/use-auto-close-sessions';
 import {
   subscribePraktikanSessions,
   type PraktikanSessionsPayload,
 } from '@/features/praktikan/services/praktikan-sessions';
-import type {
-  PraktikanClass,
-  PraktikanSchedule,
-  PraktikanSession,
-} from '@/features/praktikan/types';
+import type { PraktikanClass, PraktikanSession } from '@/features/praktikan/types';
+import { isPraktikanRole } from '@/types/user';
 
 export interface UsePraktikanSessionsResult {
   classes: PraktikanClass[];
-  schedules: PraktikanSchedule[];
   sessions: PraktikanSession[];
   totalClassCount: number;
   loading: boolean;
@@ -23,7 +20,6 @@ export interface UsePraktikanSessionsResult {
 
 const EMPTY_PAYLOAD: PraktikanSessionsPayload = {
   classes: [],
-  schedules: [],
   sessions: [],
   totalClassCount: 0,
 };
@@ -69,7 +65,7 @@ export function usePraktikanSessions(): UsePraktikanSessionsResult {
       return;
     }
 
-    if (role !== 'praktikan') {
+    if (!isPraktikanRole(role)) {
       setPayload(EMPTY_PAYLOAD);
       setLoading(false);
       setError('Data jadwal ini hanya tersedia untuk akun Praktikan.');
@@ -104,9 +100,11 @@ export function usePraktikanSessions(): UsePraktikanSessionsResult {
     retryNonce,
   ]);
 
+  // Sesi kelas ini yang lewat jam selesai ikut ditutup dari aplikasi Praktikan.
+  useAutoCloseSessions(payload.sessions);
+
   return {
     classes: payload.classes,
-    schedules: payload.schedules,
     sessions: payload.sessions,
     totalClassCount: payload.totalClassCount,
     loading,

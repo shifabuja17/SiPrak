@@ -38,12 +38,10 @@ const app = getApps().length > 0
 // ==========================================
 
 function createFirebaseAuth() {
-  // Untuk Web, gunakan persistence bawaan browser.
   if (Platform.OS === 'web') {
     return getAuth(app);
   }
 
-  // Untuk Android dan iOS, gunakan AsyncStorage.
   try {
     return initializeAuth(app, {
       persistence: getReactNativePersistence(AsyncStorage),
@@ -51,8 +49,6 @@ function createFirebaseAuth() {
   } catch (error) {
     const errorCode = (error as { code?: string }).code;
 
-    // Jika Auth sudah diinisialisasi sebelumnya,
-    // gunakan instance yang sudah tersedia.
     if (errorCode === 'auth/already-initialized') {
       return getAuth(app);
     }
