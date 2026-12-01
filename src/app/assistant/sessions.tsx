@@ -86,6 +86,8 @@ interface SessionForm {
   sessionNote: string;
   /** Tanggal pertemuan (bagian jam diabaikan). */
   tanggal: Date;
+  /** Tanggal jadwal reguler yang digantikan; tidak berubah saat tanggal sesi dipindah. */
+  occurrenceDate: Date | null;
   /** Jam mulai & selesai (bagian tanggal diabaikan). */
   jamMulai: Date;
   jamSelesai: Date;
@@ -102,12 +104,12 @@ function clockOn(date: Date, hhmm: string): Date {
 function timesFromJadwal(jadwal: Jadwal | null) {
   const today = startOfDay(new Date());
   if (!jadwal) {
-    return { tanggal: today, jamMulai: clockOn(today, '07:00'), jamSelesai: clockOn(today, '09:00') };
+    return { tanggal: today, occurrenceDate: null, jamMulai: clockOn(today, '07:00'), jamSelesai: clockOn(today, '09:00') };
   }
   const target = jadwal.hari % 7;
   const tanggal = new Date(today);
   tanggal.setDate(today.getDate() + ((target - today.getDay() + 7) % 7));
-  return { tanggal, jamMulai: clockOn(tanggal, jadwal.jamMulai), jamSelesai: clockOn(tanggal, jadwal.jamSelesai) };
+  return { tanggal, occurrenceDate: startOfDay(tanggal), jamMulai: clockOn(tanggal, jadwal.jamMulai), jamSelesai: clockOn(tanggal, jadwal.jamSelesai) };
 }
 
 function createEmptyForm(): SessionForm {
@@ -292,7 +294,12 @@ export default function AssistantSessionsScreen() {
       labId: record.labId || kelas?.labId || '',
       sessionNote: record.catatan,
       ...(record.waktuMulai && record.waktuSelesai
-        ? { tanggal: startOfDay(record.waktuMulai), jamMulai: record.waktuMulai, jamSelesai: record.waktuSelesai }
+        ? {
+            tanggal: startOfDay(record.waktuMulai),
+            occurrenceDate: record.occurrenceDate,
+            jamMulai: record.waktuMulai,
+            jamSelesai: record.waktuSelesai,
+          }
         : timesFromJadwal(kelas?.jadwal ?? null)),
     });
     setModalError('');
@@ -363,7 +370,7 @@ export default function AssistantSessionsScreen() {
           ? formatSessionTimeRange(conflict.waktuMulai, conflict.waktuSelesai)
           : '';
       setModalError(
-        `Jadwal bentrok dengan ${className(conflict.classId)} (${conflictMeeting}${conflictTime ? `, ${conflictTime}` : ''}).`,
+        `Jadwal bentrok dengan ${className(conflict.classId)} (${conflictMeeting}${conflictTime ? `, ${conflictTime}` : ''}). Satu Asprak tidak dapat bertugas pada dua sesi dengan waktu yang tumpang tindih.`,
       );
       return;
     }
@@ -392,7 +399,7 @@ export default function AssistantSessionsScreen() {
         setPageMessage(withNotificationNote('Sesi berhasil diperbarui.', notifyResult));
       } else {
         await createSession(
-          { classId: form.classId, pertemuanKe, materi: form.moduleTitle, waktuMulai, waktuSelesai, catatan: form.sessionNote, labId: form.labId },
+          { classId: form.classId, pertemuanKe, materi: form.moduleTitle, waktuMulai, waktuSelesai, occurrenceDate: form.occurrenceDate, catatan: form.sessionNote, labId: form.labId },
           profile.uid,
         );
         setPageMessage('Sesi berhasil ditambahkan.');

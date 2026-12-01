@@ -18,8 +18,9 @@ import {
 
 import { db } from '@/lib/firebase';
 
-import { classDocId, mapClass, mapJadwal } from '../mappers';
+import { classDocId, mapClass, mapClassMember, mapJadwal } from '../mappers';
 import { COLLECTIONS, type Jadwal, type PracticumClass } from '../types';
+import { assertNoPraktikanFixedScheduleConflict } from './praktikan-fixed-schedule';
 
 /** Batas nilai `in` per query Firestore. */
 const IN_LIMIT = 30;
@@ -126,6 +127,18 @@ export async function updateClassSchedule(id: string, labId: string, jadwal: Jad
   if (!labId.trim()) throw new Error('Pilih ruangan.');
   if (jadwal !== null && !mapJadwal(jadwal)) throw new Error('Jadwal tidak valid.');
   if (jadwal && jadwal.jamSelesai <= jadwal.jamMulai) throw new Error('Jam selesai harus setelah jam mulai.');
+
+  // Ambil anggota berdasarkan classId saja agar tidak membutuhkan composite index baru.
+  const membersSnapshot = await getDocs(query(
+    collection(db, COLLECTIONS.classMembers),
+    where('classId', '==', id),
+  ));
+  const praktikanIds = membersSnapshot.docs
+    .map((item) => mapClassMember(item.id, item.data()))
+    .filter((member) => member.aktif && member.peran === 'praktikan')
+    .map((member) => member.userId);
+  await assertNoPraktikanFixedScheduleConflict({ classId: id, userIds: praktikanIds, jadwalOverride: jadwal });
+
   await updateDoc(doc(db, COLLECTIONS.classes, id), { labId: labId.trim(), jadwal, updatedAt: serverTimestamp() });
 }
 

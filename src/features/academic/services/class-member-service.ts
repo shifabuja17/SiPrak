@@ -40,6 +40,7 @@ import {
   type TransferMembersResult,
 } from '../transfer-core';
 import { COLLECTIONS, type ClassMember, type ClassMemberRole } from '../types';
+import { assertNoPraktikanFixedScheduleConflict } from './praktikan-fixed-schedule';
 
 export { MAX_ATOMIC_TRANSFER_USERS, type TransferMemberItemResult, type TransferMembersResult };
 
@@ -212,6 +213,9 @@ async function addSingleMember(classId: string, userId: string, peran: ClassMemb
   const validClassId = assertId(classId, 'ID kelas');
   const validUserId = assertId(userId, 'ID pengguna');
   await findUserByIdentifier({ userId: validUserId }, ACCOUNT_ROLE[peran]);
+  if (peran === 'praktikan') {
+    await assertNoPraktikanFixedScheduleConflict({ classId: validClassId, userIds: [validUserId] });
+  }
 
   const id = classMemberId(validClassId, validUserId);
   const classRef = doc(db, COLLECTIONS.classes, validClassId);
@@ -336,6 +340,13 @@ async function bulkInsertMembers<T extends BulkPraktikanItem | BulkAsprakItem>(
     if (found?.aktif) {
       throw new Error(`Baris #${candidate.rowIndex} (${candidate.nama}) sudah terdaftar aktif sebagai ${found.peran}.`);
     }
+  }
+
+  if (peran === 'praktikan') {
+    await assertNoPraktikanFixedScheduleConflict({
+      classId: validClassId,
+      userIds: accepted.map((candidate) => candidate.userId),
+    });
   }
 
   const batch = writeBatch(db);
@@ -482,6 +493,14 @@ async function transferMembers(
       targetMembersByUserId: toMap(targetMembers),
     });
     if (!plan.ok) return failed(plan.failures, plan.summaryError);
+
+    if (peran === 'praktikan') {
+      await assertNoPraktikanFixedScheduleConflict({
+        classId: targetId,
+        userIds: plan.entries.map((entry) => entry.userId),
+        ignoredClassIds: [sourceId],
+      });
+    }
 
     const batch = writeBatch(db);
     for (const entry of plan.entries) {

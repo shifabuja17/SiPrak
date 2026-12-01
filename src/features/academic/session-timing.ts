@@ -1,6 +1,6 @@
 import { formatClock, formatSessionDate } from '@/utils/session-time';
 
-import type { Session } from './types';
+import type { Jadwal, Session } from './types';
 
 /**
  * Aturan waktu sesi (dicerminkan di firestore.rules):
@@ -69,4 +69,16 @@ export function findOverlappingSession(
       return candidateStart < otherEnd && otherStart < candidateEnd;
     }) ?? null
   );
+}
+
+/**
+ * Tanggal jadwal reguler yang digantikan pada minggu yang sama dengan `referenceDate`.
+ * `hari` memakai format SiPrak: 1 = Senin ... 7 = Minggu.
+ */
+export function occurrenceDateInSameWeek(referenceDate: Date, jadwal: Jadwal): Date {
+  const result = new Date(referenceDate);
+  result.setHours(0, 0, 0, 0);
+  const mondayOffset = (result.getDay() + 6) % 7;
+  result.setDate(result.getDate() - mondayOffset + jadwal.hari - 1);
+  return result;
 }

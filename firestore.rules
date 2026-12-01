@@ -543,6 +543,7 @@ service cloud.firestore {
         && request.resource.data.status == 'dijadwalkan'
         && request.resource.data.hasAttendance == false
         && request.resource.data.createdBy == request.auth.uid
+        && (!request.resource.data.keys().hasAny(['occurrenceDate']) || request.resource.data.occurrenceDate is timestamp)
         && !request.resource.data.keys().hasAny(['gracePeriodMenit', 'nominalDenda', 'openedAt', 'openedBy', 'closedAt', 'closedBy']);
 
       allow update: if (
@@ -554,9 +555,10 @@ service cloud.firestore {
           // Materi, waktu, dan ruangan hanya bisa diubah sebelum sesi dibuka.
           && (
             resource.data.status == 'dijadwalkan'
-            || !changed().hasAny(['materi', 'waktuMulai', 'waktuSelesai', 'labId'])
+            || !changed().hasAny(['materi', 'waktuMulai', 'waktuSelesai', 'occurrenceDate', 'labId'])
           )
           && (!changed().hasAny(['labId']) || exists(roomPath(request.resource.data.labId)))
+          && (!changed().hasAny(['occurrenceDate']) || request.resource.data.occurrenceDate is timestamp)
         ) || validAttendanceFlagUpdate(sessionId) || validAutoCloseUpdate();
 
       allow delete: if canManageClass(resource.data.get('classId', ''))

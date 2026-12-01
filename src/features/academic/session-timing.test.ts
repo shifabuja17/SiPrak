@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { findOverlappingSession, isSessionOverdue, sessionOpenBlockReason } from './session-timing';
+import { findOverlappingSession, isSessionOverdue, occurrenceDateInSameWeek, sessionOpenBlockReason } from './session-timing';
 import type { Session } from './types';
 
 const start = new Date('2026-11-30T06:00:00Z'); // 13:00 WIB
@@ -23,6 +23,7 @@ test('sesi dibuka yang lewat jam selesai perlu ditutup', () => {
   assert.equal(isSessionOverdue({ status: 'dibuka', waktuSelesai: null }, end.getTime() + 1), false);
 });
 
+
 function makeSession(
   id: string,
   start: Date,
@@ -37,6 +38,7 @@ function makeSession(
     materi: 'Materi',
     waktuMulai: start,
     waktuSelesai: end,
+    occurrenceDate: null,
     status,
     gracePeriodMenit: null,
     nominalDenda: null,
@@ -89,4 +91,15 @@ test('jadwal sesi yang sudah ditutup dan sesi yang sedang diedit diabaikan', () 
 test('sesi yang jam selesainya sudah lewat tidak memblokir jadwal baru', () => {
   const expired = makeSession('expired', start, end, 'dibuka');
   assert.equal(findOverlappingSession({ waktuMulai: start, waktuSelesai: end }, [expired], undefined, end.getTime()), null);
+});
+
+
+test('tanggal asal sesi mengikuti hari jadwal reguler pada minggu yang sama', () => {
+  const reference = new Date(2026, 11, 2, 15, 0, 0); // Rabu, 2 Desember 2026
+  const monday = occurrenceDateInSameWeek(reference, { hari: 1, jamMulai: '09:00', jamSelesai: '11:00' });
+  const wednesday = occurrenceDateInSameWeek(reference, { hari: 3, jamMulai: '09:00', jamSelesai: '11:00' });
+  assert.equal(monday.getFullYear(), 2026);
+  assert.equal(monday.getMonth(), 10);
+  assert.equal(monday.getDate(), 30);
+  assert.equal(wednesday.getDate(), 2);
 });

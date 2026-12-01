@@ -18,10 +18,11 @@ import {
 import { setQrTokenInTransaction } from '@/features/attendance-qr/qr-token';
 import { db } from '@/lib/firebase';
 
-import { AUTO_CLOSED_BY, isSessionOverdue, sessionOpenBlockReason } from '../session-timing';
+import { AUTO_CLOSED_BY, isSessionOverdue, occurrenceDateInSameWeek, sessionOpenBlockReason } from '../session-timing';
 import { classDisplayName, mapClass, mapMataKuliah, mapRoom, mapSession, meetingTitle, sessionId as buildSessionId } from '../mappers';
 import { COLLECTIONS, type Jadwal, type Session } from '../types';
 import { chunk } from './class-service';
+import { assertNoPraktikanSessionConflict } from './session-schedule-validation';
 
 const byTime = (a: Session, b: Session) =>
   (a.waktuMulai?.getTime() ?? 0) - (b.waktuMulai?.getTime() ?? 0) || a.pertemuanKe - b.pertemuanKe;
@@ -95,6 +96,14 @@ export interface SessionInput {
   catatan?: string;
   /** Ruangan khusus pertemuan ini; bawaan = ruangan kelas. */
   labId?: string;
+  /** Tanggal jadwal reguler yang digantikan bila sesi dipindahkan Asprak. */
+  occurrenceDate?: Date | null;
+}
+
+function startOfLocalDay(date: Date): Date {
+  const result = new Date(date);
+  result.setHours(0, 0, 0, 0);
+  return result;
 }
 
 function validateInput(input: SessionInput): SessionInput {
@@ -116,6 +125,18 @@ export async function createSession(input: SessionInput, createdBy: string): Pro
   const id = buildSessionId(valid.classId, valid.pertemuanKe);
   const classRef = doc(db, COLLECTIONS.classes, valid.classId);
   const sessionRef = doc(db, COLLECTIONS.sessions, id);
+  const classBefore = await getDoc(classRef);
+  if (!classBefore.exists()) throw new Error('Kelas tidak ditemukan.');
+  const classData = mapClass(classBefore.id, classBefore.data());
+  const occurrenceDate = valid.occurrenceDate
+    ? startOfLocalDay(valid.occurrenceDate)
+    : classData.jadwal
+      ? occurrenceDateInSameWeek(valid.waktuMulai, classData.jadwal)
+      : startOfLocalDay(valid.waktuMulai);
+
+  await assertNoPraktikanSessionConflict([
+    { classId: valid.classId, sessionId: id, waktuMulai: valid.waktuMulai, waktuSelesai: valid.waktuSelesai },
+  ]);
 
   await runTransaction(db, async (tx) => {
     const [classSnap, sessionSnap] = await Promise.all([tx.get(classRef), tx.get(sessionRef)]);
@@ -129,6 +150,7 @@ export async function createSession(input: SessionInput, createdBy: string): Pro
       materi: valid.materi,
       waktuMulai: valid.waktuMulai,
       waktuSelesai: valid.waktuSelesai,
+      occurrenceDate,
       status: 'dijadwalkan',
       catatan: valid.catatan,
       hasAttendance: false,
@@ -181,6 +203,17 @@ export async function generateSessionsFromSchedule(
   const dates = planWeeklyDates(kelas.jadwal, options.startDate, materi.length);
   const ids = materi.map((_, index) => buildSessionId(classId, options.firstPertemuan + index));
   const existing = await Promise.all(ids.map((id) => getDoc(doc(db, COLLECTIONS.sessions, id))));
+  const candidates = ids.flatMap((id, index) =>
+    existing[index].exists()
+      ? []
+      : [{
+          classId,
+          sessionId: id,
+          waktuMulai: dates[index].mulai,
+          waktuSelesai: dates[index].selesai,
+        }],
+  );
+  await assertNoPraktikanSessionConflict(candidates);
 
   const batch = writeBatch(db);
   const created: string[] = [];
@@ -198,6 +231,7 @@ export async function generateSessionsFromSchedule(
       materi: materi[index],
       waktuMulai: dates[index].mulai,
       waktuSelesai: dates[index].selesai,
+      occurrenceDate: startOfLocalDay(dates[index].mulai),
       status: 'dijadwalkan',
       catatan: '',
       hasAttendance: false,
@@ -237,17 +271,29 @@ export async function updateSession(id: string, input: SessionUpdateInput): Prom
     catatan: input.catatan,
   });
   const labId = input.labId?.trim() || before.labId;
+  const classSnap = await getDoc(doc(db, COLLECTIONS.classes, before.classId));
+  if (!classSnap.exists()) throw new Error('Kelas sesi ini tidak ditemukan.');
+  const kelas = mapClass(classSnap.id, classSnap.data());
+  const occurrenceDate = before.occurrenceDate
+    ?? (kelas.jadwal
+      ? occurrenceDateInSameWeek(before.waktuMulai ?? valid.waktuMulai, kelas.jadwal)
+      : startOfLocalDay(before.waktuMulai ?? valid.waktuMulai));
+
+  await assertNoPraktikanSessionConflict([
+    { classId: before.classId, sessionId: id, waktuMulai: valid.waktuMulai, waktuSelesai: valid.waktuSelesai },
+  ]);
   await updateDoc(ref, {
     materi: valid.materi,
     waktuMulai: valid.waktuMulai,
     waktuSelesai: valid.waktuSelesai,
+    occurrenceDate,
     catatan: valid.catatan,
     labId,
     updatedAt: serverTimestamp(),
   });
   return {
     before,
-    after: { ...before, materi: valid.materi, waktuMulai: valid.waktuMulai, waktuSelesai: valid.waktuSelesai, catatan: valid.catatan ?? '', labId },
+    after: { ...before, materi: valid.materi, waktuMulai: valid.waktuMulai, waktuSelesai: valid.waktuSelesai, occurrenceDate, catatan: valid.catatan ?? '', labId },
   };
 }
 
@@ -263,6 +309,15 @@ function isPermissionDenied(error: unknown): boolean {
  */
 export async function openSession(id: string, openedBy: string, catatan?: string): Promise<void> {
   const sessionRef = doc(db, COLLECTIONS.sessions, id);
+  const sessionBeforeOpen = await getDoc(sessionRef);
+  if (sessionBeforeOpen.exists()) {
+    const session = mapSession(sessionBeforeOpen.id, sessionBeforeOpen.data());
+    if (session.waktuMulai && session.waktuSelesai) {
+      await assertNoPraktikanSessionConflict([
+        { classId: session.classId, sessionId: id, waktuMulai: session.waktuMulai, waktuSelesai: session.waktuSelesai },
+      ]);
+    }
+  }
   // Satu dokumen lock per UID membuat dua pembukaan dari perangkat berbeda
   // tetap terserialisasi oleh transaksi Firestore.
   const lockRef = doc(db, COLLECTIONS.assistantSessionLocks, openedBy);
@@ -276,7 +331,10 @@ export async function openSession(id: string, openedBy: string, catatan?: string
     const legacyActiveSession = previouslyOpened.docs
       .map((item) => mapSession(item.id, item.data()))
       .find(
-        (item) => item.id !== id && item.status === 'dibuka',
+        (item) =>
+          item.id !== id &&
+          item.status === 'dibuka' &&
+          (!item.waktuSelesai || item.waktuSelesai.getTime() > Date.now()),
       );
 
     if (legacyActiveSession) {

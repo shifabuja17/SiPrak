@@ -87,6 +87,8 @@ export interface Session {
   materi: string;
   waktuMulai: Date | null;
   waktuSelesai: Date | null;
+  /** Tanggal jadwal reguler yang digantikan sesi ini; tetap sama saat Asprak memindahkan sesi. */
+  occurrenceDate: Date | null;
   status: SessionStatus;
   /** Dibekukan dari mata kuliah saat sesi dibuka. */
   gracePeriodMenit: number | null;
