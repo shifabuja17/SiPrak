@@ -13,6 +13,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { useColorScheme } from 'react-native';
 
+import { ThemedAlertHost } from '@/components/common/themed-alert';
 import { FONT_SOURCES } from '@/constants/fonts';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { AssistantSessionsProvider } from '@/features/assistant/state/assistant-sessions-context';
@@ -120,6 +121,8 @@ export default function RootLayout() {
         <PushNotificationProvider>
           <AssistantSessionsProvider>
             {fontsReady ? <RootNavigator /> : null}
+            {/* Alert.alert bergaya SiPrak (lihat src/lib/react-native-shim.js). */}
+            <ThemedAlertHost />
           </AssistantSessionsProvider>
         </PushNotificationProvider>
       </AuthProvider>

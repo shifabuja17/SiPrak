@@ -81,7 +81,12 @@ export function PillTabsBar<T extends string>({
               pressed && !active && styles.pressed,
             ]}
           >
-            <Text style={[styles.tabText, compact && styles.tabTextCompact, active && styles.tabTextActive]}>
+            <Text
+              style={[styles.tabText, compact && styles.tabTextCompact, active && styles.tabTextActive]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+            >
               {option.label}
             </Text>
           </Pressable>

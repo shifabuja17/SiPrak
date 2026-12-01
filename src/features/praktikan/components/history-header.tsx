@@ -86,7 +86,7 @@ export default function HistoryHeader({
         contentFit="contain"
         style={[styles.art, { height: frame.height, left: frame.left, top: frame.top, width: frame.width }]}
       />
-      <Text style={[styles.title, { top: 82 + shift }]} numberOfLines={1} accessibilityRole="header">
+      <Text style={[styles.title, { top: 82 + shift }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} accessibilityRole="header">
         {title}
       </Text>
       {onBack ? (
@@ -126,6 +126,7 @@ const styles = StyleSheet.create({
     fontFamily: FONT.bold,
     fontSize: 32,
     left: 0,
+    paddingHorizontal: 52,
     letterSpacing: -1.6,
     lineHeight: 40,
     position: 'absolute',
