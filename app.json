@@ -33,7 +33,7 @@
         {
           "backgroundColor": "#65D0F4",
           "image": "./assets/images/splash-booting.png",
-          "imageWidth": 260
+          "imageWidth": 140
         }
       ],
       "expo-status-bar",
