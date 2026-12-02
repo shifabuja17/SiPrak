@@ -19,7 +19,7 @@ import {
 import { db } from '@/lib/firebase';
 
 import { classDocId, mapClass, mapClassMember, mapJadwal } from '../mappers';
-import { COLLECTIONS, type Jadwal, type PracticumClass } from '../types';
+import { COLLECTIONS, HARI_LABEL, type Jadwal, type PracticumClass } from '../types';
 import { assertNoPraktikanFixedScheduleConflict } from './praktikan-fixed-schedule';
 
 /** Batas nilai `in` per query Firestore. */
@@ -103,12 +103,68 @@ export function validateClassInput(input: ClassInput): ClassInput & { kode: stri
   return { ...input, periode, kelas, kode, labId: input.labId.trim(), mataKuliahId: input.mataKuliahId.trim() };
 }
 
+interface LabSlot {
+  /** Kelas yang sedang disimpan (dilewati saat membandingkan). */
+  classId: string;
+  kode: string;
+  periode: string;
+  labId: string;
+  jadwal: Jadwal | null;
+}
+
+function slotsOverlap(a: Jadwal, b: Jadwal): boolean {
+  return a.hari === b.hari && a.jamMulai < b.jamSelesai && b.jamMulai < a.jamSelesai;
+}
+
+/**
+ * Satu ruangan tidak boleh dipakai dua kelas pada hari & jam yang beririsan dalam periode
+ * yang sama. `others` = kelas lain yang ikut disimpan bersamaan (bulk insert).
+ */
+async function assertNoLabClassConflict(slots: readonly LabSlot[]): Promise<void> {
+  const withJadwal = slots.filter((slot): slot is LabSlot & { jadwal: Jadwal } => slot.jadwal !== null);
+  if (withJadwal.length === 0) return;
+  const labIds = [...new Set(withJadwal.map((slot) => slot.labId))];
+  const savingIds = new Set(slots.map((slot) => slot.classId));
+
+  const [existingByLab, roomNames] = await Promise.all([
+    Promise.all(
+      labIds.map((labId) => getDocs(query(collection(db, COLLECTIONS.classes), where('labId', '==', labId)))),
+    ),
+    Promise.all(labIds.map((labId) => getDoc(doc(db, COLLECTIONS.rooms, labId)))),
+  ]);
+  const roomName = (labId: string) => {
+    const snap = roomNames[labIds.indexOf(labId)];
+    const nama = snap?.exists() ? snap.data().nama : null;
+    return typeof nama === 'string' && nama ? nama : 'Ruangan ini';
+  };
+
+  for (const slot of withJadwal) {
+    const existing = existingByLab[labIds.indexOf(slot.labId)].docs
+      .map((item) => mapClass(item.id, item.data()))
+      .filter((kelas) => !savingIds.has(kelas.id));
+    const rivals = [
+      ...existing.map((kelas) => ({ kode: kelas.kode, periode: kelas.periode, labId: kelas.labId, jadwal: kelas.jadwal })),
+      ...withJadwal.filter((other) => other !== slot),
+    ];
+    const clash = rivals.find(
+      (other) => other.periode === slot.periode && other.labId === slot.labId && other.jadwal && slotsOverlap(slot.jadwal, other.jadwal),
+    );
+    if (clash?.jadwal) {
+      throw new Error(
+        `${roomName(slot.labId)} sudah dipakai ${clash.kode} setiap ${HARI_LABEL[clash.jadwal.hari]} ${clash.jadwal.jamMulai}–${clash.jadwal.jamSelesai} WIB. ` +
+          `Pilih jam atau ruangan lain untuk ${slot.kode}.`,
+      );
+    }
+  }
+}
+
 /** Membuat kelas; ID = `{periode}_{kode}` sehingga kode kelas unik per periode. */
 export async function createClass(input: ClassInput): Promise<string> {
   const valid = validateClassInput(input);
   const id = classDocId(valid.periode, valid.kode);
   const ref = doc(db, COLLECTIONS.classes, id);
   if ((await getDoc(ref)).exists()) throw new Error(`Kelas ${valid.kode} sudah ada pada periode ${valid.periode}.`);
+  await assertNoLabClassConflict([{ classId: id, kode: valid.kode, periode: valid.periode, labId: valid.labId, jadwal: valid.jadwal }]);
   await setDoc(ref, {
     periode: valid.periode,
     mataKuliahId: valid.mataKuliahId,
@@ -139,6 +195,12 @@ export async function updateClassSchedule(id: string, labId: string, jadwal: Jad
     .map((member) => member.userId);
   await assertNoPraktikanFixedScheduleConflict({ classId: id, userIds: praktikanIds, jadwalOverride: jadwal });
 
+  const current = await getDoc(doc(db, COLLECTIONS.classes, id));
+  if (current.exists()) {
+    const kelas = mapClass(current.id, current.data());
+    await assertNoLabClassConflict([{ classId: id, kode: kelas.kode, periode: kelas.periode, labId: labId.trim(), jadwal }]);
+  }
+
   await updateDoc(doc(db, COLLECTIONS.classes, id), { labId: labId.trim(), jadwal, updatedAt: serverTimestamp() });
 }
 
@@ -163,6 +225,9 @@ export async function createClassesBulk(inputs: ClassInput[]): Promise<string[]>
   const existing = await Promise.all(ids.map((id) => getDoc(doc(db, COLLECTIONS.classes, id))));
   const taken = existing.filter((snap) => snap.exists()).map((snap) => snap.id);
   if (taken.length > 0) throw new Error(`Kelas sudah ada: ${taken.join(', ')}`);
+  await assertNoLabClassConflict(
+    valid.map((item, index) => ({ classId: ids[index], kode: item.kode, periode: item.periode, labId: item.labId, jadwal: item.jadwal })),
+  );
 
   const batch = writeBatch(db);
   valid.forEach((item, index) => {

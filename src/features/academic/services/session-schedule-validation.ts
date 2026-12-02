@@ -5,6 +5,8 @@ const VALIDATION_TIMEOUT_MS = 20_000;
 export interface SessionScheduleCandidate {
   classId: string;
   sessionId?: string;
+  /** Ruangan sesi, untuk mencegah dua sesi di ruangan yang sama pada jam beririsan. */
+  labId?: string;
   waktuMulai: Date;
   waktuSelesai: Date;
 }
@@ -84,6 +86,7 @@ export async function assertNoPraktikanSessionConflict(
         candidates: candidates.map((candidate) => ({
           classId: candidate.classId,
           ...(candidate.sessionId ? { sessionId: candidate.sessionId } : {}),
+          ...(candidate.labId ? { labId: candidate.labId } : {}),
           waktuMulai: candidate.waktuMulai.toISOString(),
           waktuSelesai: candidate.waktuSelesai.toISOString(),
         })),

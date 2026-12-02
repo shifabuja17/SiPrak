@@ -135,7 +135,13 @@ export async function createSession(input: SessionInput, createdBy: string): Pro
       : startOfLocalDay(valid.waktuMulai);
 
   await assertNoPraktikanSessionConflict([
-    { classId: valid.classId, sessionId: id, waktuMulai: valid.waktuMulai, waktuSelesai: valid.waktuSelesai },
+    {
+      classId: valid.classId,
+      sessionId: id,
+      labId: valid.labId?.trim() || classData.labId,
+      waktuMulai: valid.waktuMulai,
+      waktuSelesai: valid.waktuSelesai,
+    },
   ]);
 
   await runTransaction(db, async (tx) => {
@@ -209,6 +215,7 @@ export async function generateSessionsFromSchedule(
       : [{
           classId,
           sessionId: id,
+          labId: kelas.labId,
           waktuMulai: dates[index].mulai,
           waktuSelesai: dates[index].selesai,
         }],
@@ -280,7 +287,7 @@ export async function updateSession(id: string, input: SessionUpdateInput): Prom
       : startOfLocalDay(before.waktuMulai ?? valid.waktuMulai));
 
   await assertNoPraktikanSessionConflict([
-    { classId: before.classId, sessionId: id, waktuMulai: valid.waktuMulai, waktuSelesai: valid.waktuSelesai },
+    { classId: before.classId, sessionId: id, labId, waktuMulai: valid.waktuMulai, waktuSelesai: valid.waktuSelesai },
   ]);
   await updateDoc(ref, {
     materi: valid.materi,
@@ -314,7 +321,7 @@ export async function openSession(id: string, openedBy: string, catatan?: string
     const session = mapSession(sessionBeforeOpen.id, sessionBeforeOpen.data());
     if (session.waktuMulai && session.waktuSelesai) {
       await assertNoPraktikanSessionConflict([
-        { classId: session.classId, sessionId: id, waktuMulai: session.waktuMulai, waktuSelesai: session.waktuSelesai },
+        { classId: session.classId, sessionId: id, labId: session.labId, waktuMulai: session.waktuMulai, waktuSelesai: session.waktuSelesai },
       ]);
     }
   }

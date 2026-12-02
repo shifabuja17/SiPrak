@@ -3,7 +3,11 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { requireUser } from '../../lib/auth';
 import { db } from '../../lib/firebase';
 import { HttpError, handler, jsonBody, sendJson } from '../../lib/http';
-import { findPraktikanSessionScheduleConflict, type CandidateSession } from '../../lib/schedule-conflicts';
+import {
+  findLabScheduleConflict,
+  findPraktikanSessionScheduleConflict,
+  type CandidateSession,
+} from '../../lib/schedule-conflicts';
 
 function parseDate(value: unknown, label: string): Date {
   if (typeof value !== 'string' || !value.trim()) {
@@ -30,7 +34,9 @@ function parseCandidates(value: unknown): CandidateSession[] {
     if (waktuSelesai <= waktuMulai) throw new HttpError(400, 'invalid_schedule', 'Waktu selesai harus setelah waktu mulai.');
     const sessionId = typeof item.sessionId === 'string' && item.sessionId.trim() ? item.sessionId.trim() : undefined;
     if (sessionId?.includes('/')) throw new HttpError(400, 'invalid_schedule', 'ID sesi tidak valid.');
-    return { classId, sessionId, waktuMulai, waktuSelesai };
+    const labId = typeof item.labId === 'string' && item.labId.trim() ? item.labId.trim() : undefined;
+    if (labId?.includes('/')) throw new HttpError(400, 'invalid_schedule', 'ID ruangan tidak valid.');
+    return { classId, sessionId, labId, waktuMulai, waktuSelesai };
   });
 }
 
@@ -51,6 +57,33 @@ async function validateSessionSchedule(req: VercelRequest, res: VercelResponse) 
   if (!classSnap.exists) throw new HttpError(404, 'class_not_found', 'Kelas tidak ditemukan.');
   if (!membershipSnap.exists || membershipSnap.get('aktif') !== true || membershipSnap.get('peran') !== 'asprak') {
     throw new HttpError(403, 'forbidden', 'Kamu tidak memiliki akses untuk mengatur sesi kelas ini.');
+  }
+
+  const clock = (date: Date) => new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(date).replace('.', ':');
+  const longDate = (date: Date) => new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  }).format(date);
+
+  // Satu ruangan tidak boleh dipakai dua sesi pada jam yang beririsan.
+  const labConflict = await findLabScheduleConflict(firestore, candidates);
+  if (labConflict) {
+    const meeting = labConflict.pertemuanKe ? `Pertemuan ${labConflict.pertemuanKe}` : 'jadwal reguler kelas';
+    sendJson(res, 409, {
+      error: 'lab_conflict',
+      message: `${labConflict.labName} sudah dipakai ${labConflict.classLabel}, ${meeting} pada ${longDate(labConflict.waktuMulai)} pukul ${clock(labConflict.waktuMulai)}–${clock(labConflict.waktuSelesai)} WIB. Pilih waktu atau ruangan lain.`,
+      conflict: {
+        labId: labConflict.labId,
+        classId: labConflict.classId,
+        source: labConflict.source,
+        sessionId: labConflict.sessionId,
+        pertemuanKe: labConflict.pertemuanKe,
+        waktuMulai: labConflict.waktuMulai.toISOString(),
+        waktuSelesai: labConflict.waktuSelesai.toISOString(),
+      },
+    });
+    return;
   }
 
   const conflict = await findPraktikanSessionScheduleConflict(firestore, candidates);
