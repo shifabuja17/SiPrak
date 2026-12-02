@@ -1,56 +1,122 @@
-# Welcome to your Expo app 👋
+# SiPrak
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+SiPrak (Sistem Informasi Praktikum) adalah aplikasi Android untuk mengelola praktikum di laboratorium: presensi berbasis lokasi dan QR, pengajuan izin dengan bantuan AI, manajemen laboratorium, dan denda keterlambatan yang dibayar lewat Midtrans Sandbox. Aplikasi ini dibuat untuk tugas besar mata kuliah Pengembangan Platform Khusus (PPK), Kelompok 4 kelas D, Gasal 2026/2027.
 
-## Get started
+## Peran pengguna
 
-1. Install dependencies
+| Peran | Yang bisa dilakukan |
+| --- | --- |
+| Praktikan | Melihat jadwal, presensi (GPS + QR), mengajukan izin, melihat dan membayar tagihan denda, membaca riwayat notifikasi |
+| Asprak (asisten praktikum) | Membuat dan membuka sesi pada jam jadwalnya, menampilkan QR presensi, mengoreksi kehadiran, memutuskan izin |
+| Aslab (asisten laboratorium) | Dashboard harian, mingguan, dan bulanan; mengelola ruangan, kelas, dan anggota; bulk insert; memindahkan praktikan atau asprak; mengatur toleransi keterlambatan dan nominal denda |
+
+## Teknologi
+
+- Expo SDK 58, React Native 0.88, React 19, TypeScript, Expo Router
+- Firebase Authentication dan Cloud Firestore (data real-time lewat `onSnapshot`, akses dijaga `firestore.rules`)
+- `expo-location` dan `react-native-maps` untuk radius presensi dan peta lab, `expo-camera` untuk scan QR
+- `expo-notifications` dengan Expo Push Service (FCM) untuk push notification
+- API AI pengajar untuk kategori alasan izin, ditambah model sentimen lokal
+- Backend Node.js serverless di Vercel (folder `backend/`) untuk Midtrans dan validasi bentrok jadwal
+
+## Struktur folder
+
+```
+src/app/            layar, satu file = satu rute (Expo Router)
+src/features/       logika per fitur: services, hooks, components
+src/components/     komponen UI bersama (picker, dropdown, modal, ikon)
+src/context/        status login dan role pengguna
+src/lib/            inisialisasi Firebase dan shim react-native (batas font, Alert bergaya SiPrak)
+backend/            API Vercel: pembayaran, webhook Midtrans, validasi jadwal
+firestore.rules     aturan keamanan Firestore
+scripts/            skrip migrasi dan seed data
+```
+
+## Menjalankan aplikasi
+
+Butuh Node.js 20 atau lebih baru dan Android SDK (untuk emulator atau build lokal).
+
+1. Pasang dependensi:
 
    ```bash
    npm install
    ```
 
-2. Start the app
+2. Buat file `.env` di root berisi variabel berikut. Nilainya minta ke anggota tim; file ini tidak di-commit.
 
-   ```bash
-   npx expo start
+   ```
+   EXPO_PUBLIC_FIREBASE_API_KEY=
+   EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN=
+   EXPO_PUBLIC_FIREBASE_PROJECT_ID=
+   EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET=
+   EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=
+   EXPO_PUBLIC_FIREBASE_APP_ID=
+   EXPO_PUBLIC_AI_BASE_URL=
+   EXPO_PUBLIC_AI_API_KEY=
+   EXPO_PUBLIC_AI_MODEL=
+   EXPO_PUBLIC_PAYMENT_API_URL=https://siprak-payment.vercel.app
+   GOOGLE_MAPS_API_KEY=
    ```
 
-In the output, you'll find options to open the app in a
+   `EXPO_PUBLIC_SCHEDULE_API_URL` boleh diisi bila validasi jadwal memakai backend lain; kalau kosong, aplikasi memakai `EXPO_PUBLIC_PAYMENT_API_URL`.
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+3. Jalankan development build di emulator atau HP yang tersambung:
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+   ```bash
+   npx expo run:android
+   ```
 
-## Get a fresh project
+   Expo Go tidak cukup karena aplikasi memakai modul native (peta, kamera, notifikasi).
 
-When you're ready, run:
+## Build APK lokal
 
 ```bash
-npm run reset-project
+npx expo prebuild -p android
+cd android
+./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+APK ada di `android/app/build/outputs/apk/release/app-release.apk`. Beberapa hal yang perlu dicek setelah `prebuild`, karena perintah itu menulis ulang folder `android/`:
 
-### Other setup steps
+- `android/gradle.properties` harus berisi `android.enableMinifyInReleaseBuilds=false`. Kalau `true`, R8 membuang kelas WorkManager dan aplikasi langsung keluar saat dibuka.
+- Di Windows, `android/local.properties` perlu `cmake.dir` yang menunjuk CMake 4.x supaya build native tidak gagal karena path terlalu panjang.
+- Tambahkan `x86_64` ke `-PreactNativeArchitectures` bila APK juga mau dipasang di emulator.
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+Build lewat cloud juga bisa: `npx eas-cli@latest build -p android --profile preview`.
 
-## Learn more
+## Firestore rules
 
-To learn more about developing your project with Expo, look at the following resources:
+Setiap kali `firestore.rules` berubah, publish ulang lewat Firebase Console (Firestore Database, tab Rules). Banyak fitur bergantung pada rules terbaru: masa berlaku QR 10 menit, jendela waktu buka sesi, lock sesi asprak, koreksi kehadiran, dan notifikasi.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Backend
 
-## Join the community
+Backend ada di folder `backend/` dan di-deploy ke project Vercel `siprak-payment`.
 
-Join our community of developers creating universal apps.
+| Endpoint | Fungsi |
+| --- | --- |
+| `POST /api/payments/create` | Membuat transaksi Midtrans Snap untuk satu tagihan (nominal diambil dari Firestore) |
+| `POST /api/midtrans/notification` | Webhook Midtrans; status dicek ulang ke Status API Midtrans lalu tagihan diperbarui |
+| `POST /api/fines/notify-created` | Notifikasi tagihan baru (dipanggil server dengan kunci internal) |
+| `POST /api/schedule/validate-session` | Menolak sesi yang bentrok dengan jadwal praktikan atau dengan sesi lain di ruangan yang sama |
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Server key Midtrans dan service account Firebase hanya disimpan di Environment Variables Vercel. Pembayaran memakai Midtrans Sandbox, jadi tidak ada uang sungguhan; untuk uji kartu pakai `4811 1111 1111 1114` dengan OTP `112233`. Panduan setup dan variabel lingkungan backend ada di `backend/README.md`.
+
+## Pengujian dan pemeriksaan
+
+```bash
+npx tsc --noEmit
+npx expo lint
+npx tsx --test $(git ls-files "*.test.ts" | grep -v backend)
+cd backend && npm test
+```
+
+## Tim
+
+| Nama | NIM |
+| --- | --- |
+| Alodia Evelyn Pratikno | 24060124130087 |
+| Alyssa Shane Kurniawan | 24060124120038 |
+| Shifa Buja Jauza | 24060124140182 |
+| Syuraih Umar Khotthob | 24060124130092 |
+
+Peran programmer dan project manager bergilir setiap sprint. Rincian pembagian tugas per sprint ada di laporan tugas besar.
