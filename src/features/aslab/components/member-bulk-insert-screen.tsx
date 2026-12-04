@@ -45,9 +45,11 @@ import {
   type BulkParsedRow,
   type BulkPraktikanItem,
   type BulkReviewRow,
+  type TemplateDownloadResult,
   type UsersLookupMap,
 } from '@/features/bulk';
 import HistoryHeader from '@/features/praktikan/components/history-header';
+import { showTemplateDownloadNotification } from '@/features/bulk/download-notification';
 import { DetailHeading } from '@/features/praktikan/components/session-detail-ui';
 
 type Item = BulkPraktikanItem | BulkAsprakItem;
@@ -65,7 +67,7 @@ interface RoleAdapter {
   fields: typeof PRAKTIKAN_BULK_FIELDS;
   requiredHeaders: readonly string[];
   headers: readonly string[];
-  download: (format: BulkFileFormat) => Promise<{ fileName: string }>;
+  download: (format: BulkFileFormat) => Promise<TemplateDownloadResult>;
   loadContext: (kelas: PracticumClass) => Promise<Context>;
   validate: (rows: BulkParsedRow[], kelas: PracticumClass, ctx: Context, users: UsersLookupMap, previous?: Row[]) => Promise<Row[]>;
   update: (rows: Row[], rowId: string, raw: Record<string, string>, kelas: PracticumClass, ctx: Context, users: UsersLookupMap) => Promise<Row[]>;
@@ -168,9 +170,19 @@ export default function MemberBulkInsertScreen({ role }: { role: ClassMemberRole
   async function download(format: BulkFileFormat) {
     setDownloading(format);
     setError('');
+    setNotice('');
     try {
       const res = await adapter.download(format);
-      setNotice(`Template "${res.fileName}" siap disimpan atau dibagikan.`);
+      if (res.destination === 'downloads') {
+        setNotice(`Download selesai! Template "${res.fileName}" berhasil disimpan di folder Downloads.`);
+        if (res.uri) {
+          await showTemplateDownloadNotification(res.fileName, res.uri, res.format);
+        }
+      } else if (res.destination === 'browser') {
+        setNotice(`Template "${res.fileName}" berhasil diunduh.`);
+      } else {
+        setNotice(`Template "${res.fileName}" siap disimpan. Pilih "Simpan ke File" pada menu yang muncul.`);
+      }
     } catch (err) {
       setError(errorText(err, 'Gagal menyiapkan template.'));
     } finally {

@@ -32,6 +32,7 @@ import {
 } from '@/features/bulk';
 import { ASPRAK_COLORS as C, ASPRAK_H_PADDING } from '@/features/assistant/components/asprak-ui';
 import HistoryHeader from '@/features/praktikan/components/history-header';
+import { showTemplateDownloadNotification } from '@/features/bulk/download-notification';
 
 function errorText(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -92,9 +93,19 @@ export default function ClassBulkInsertScreen() {
   async function download(format: BulkFileFormat) {
     setDownloading(format);
     setError('');
+    setNotice('');
     try {
       const result = await downloadClassTemplate(format);
-      setNotice(`Template "${result.fileName}" siap dibagikan atau disimpan.`);
+      if (result.destination === 'downloads') {
+        setNotice(`Download selesai! Template "${result.fileName}" berhasil disimpan di folder Downloads.`);
+        if (result.uri) {
+          await showTemplateDownloadNotification(result.fileName, result.uri, result.format);
+        }
+      } else if (result.destination === 'browser') {
+        setNotice(`Template "${result.fileName}" berhasil diunduh.`);
+      } else {
+        setNotice(`Template "${result.fileName}" siap disimpan. Pilih "Simpan ke File" pada menu yang muncul.`);
+      }
     } catch (err) {
       setError(errorText(err, 'Gagal menyiapkan template.'));
     } finally {
