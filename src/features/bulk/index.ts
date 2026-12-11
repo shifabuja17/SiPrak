@@ -33,6 +33,7 @@ export {
   downloadAsprakTemplate,
   downloadClassTemplate,
   downloadPraktikanTemplate,
+  type TemplateDownloadDestination,
   type TemplateDownloadResult,
 } from './template-download';
 export {

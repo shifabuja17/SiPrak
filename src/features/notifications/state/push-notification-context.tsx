@@ -20,6 +20,7 @@ import {
 import { AppState, Linking, Platform } from 'react-native';
 
 import { useAuth } from '@/context/AuthContext';
+import { openDownloadedTemplateNotification } from '@/features/bulk/download-notification';
 
 import { setCurrentDeviceToken } from '../services/device-token-store';
 import { saveDeviceToken } from '../services/push-token-service';
@@ -131,12 +132,16 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
   const handledIdsRef = useRef<Set<string>>(new Set());
   const ready = authStatus === 'authenticated' && !!navigationState?.key;
 
-  const handleResponse = useCallback((response: Notifications.NotificationResponse) => {
+  const handleResponse = useCallback(async (response: Notifications.NotificationResponse) => {
     const id = response.notification.request.identifier;
     if (handledIdsRef.current.has(id)) return;
     handledIdsRef.current.add(id);
 
-    openDestination(response.notification.request.content.data);
+    const data = response.notification.request.content.data as Record<string, unknown> | undefined;
+    const openedBulkTemplate = await openDownloadedTemplateNotification(data);
+    if (openedBulkTemplate) return;
+
+    openDestination(data);
   }, []);
 
   useEffect(() => {
@@ -162,7 +167,7 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
       const pending = pendingResponseRef.current;
       if (!pending) return;
       pendingResponseRef.current = null;
-      handleResponse(pending);
+      void handleResponse(pending);
     };
 
     flush();
